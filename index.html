@@ -1,5 +1,13 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Gleis-Runner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#12202e">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Gleis-Runner">
 <meta name="claude:search" content="Ein Endlos-Runner aus Blöcken im Stil von Subway Surfers. Eine Blockfigur rennt auf drei Gleisen, weicht Zügen aus, springt über Schranken, rutscht unter Balken durch und sammelt Münzen. Steuerung mit Pfeiltasten oder Wischen, das Tempo steigt mit der Zeit.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -79,7 +87,7 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
    2. Lange Objekte (Zug, Gerüst, Vordach, Anbau) zentral in Stücke zerlegen statt je eigene Sonderfälle in draw()
    3. (erledigt) Streckenbau zusammenführen: spawnRow, Abschnitte (PAT) und Seitenspuren (spawnSide) mit gemeinsamen Helfern
    4. (erledigt) Spielwerte als benannte Konstanten im Block „Einstellungen“ (Zeichen-Maße bleiben vorerst als Zahlen)
-   5. Entwicklermodus-Code (God-Mode, Laufknopf, Blockieren, FPS-Anzeige) an einer Stelle bündeln */
+   5. (erledigt) Entwicklermodus-Code im Abschnitt „Entwicklermodus“ gebündelt */
 // ===== Einstellungen (Spielwerte an einer Stelle) =====
 // Tempo & Punkte
 const START_SPEED=12,MAX_SPEED=20,SPEED_GAIN=.003,      // Tempo in m/s, Zuwachs pro gelaufenem Meter
@@ -377,6 +385,30 @@ function spawnRow(z){
   });
 }
 
+// ===== Entwicklermodus (Laufknopf, God-Mode, Blockieren, FPS-Anzeige, Grafik-Umschalter) =====
+// Im normalen Spiel ist st.dev falsch; dann greift hier nichts außer den Kurzabfragen in Steuerung/Spiellogik.
+let hold=false; // Laufen nur solange Shift oder der Laufknopf gedrückt ist
+addEventListener('keyup',e=>{if(e.key==='Shift')hold=false});
+addEventListener('blur',()=>{hold=false});
+{const rb=document.getElementById('run');let rid=null;
+  const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
+  const off=e=>{if(rid!==null&&e.pointerId!==rid)return;rid=null;hold=false;rb.classList.remove('on')};
+  rb.addEventListener('pointerdown',on);rb.addEventListener('pointerup',off);rb.addEventListener('pointercancel',off);rb.addEventListener('lostpointercapture',off);
+  rb.addEventListener('contextmenu',e=>e.preventDefault())}
+// Tastatur: Shift = laufen, Escape = zurück ins Menü. true = Taste erledigt
+function devKey(e){if(e.key==='Shift')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
+// Dev-Knöpfe und -Anzeige ein-/ausblenden
+function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=!show}
+function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
+$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
+// Vorwärtsbewegung: weich zwischen Stehen (0) und Laufen (1)
+const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
+// Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
+function devCollide(o,p,switching,blocked,unmove,mv){if(st.god)return blocked;
+  if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
+// FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
+function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`Dev · ${fps} FPS · ${we.toFixed(1)} ms · Stufe ${LOD} · ${GLM?'GPU':'CPU'}`}
+
 // ===== Steuerung =====
 function input(a){
   if(!running)return;const p=st.p;
@@ -385,12 +417,8 @@ function input(a){
   if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=JUMP_V;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=JUMP_BUFFER}
   if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=DIVE_V;p.roll=ROLL_TIME}
 }
-let hold=false;
-addEventListener('keyup',e=>{if(e.key==='Shift')hold=false});
-addEventListener('blur',()=>{hold=false});
 addEventListener('keydown',e=>{
-  if(e.key==='Shift')hold=true;
-  if(e.key==='Escape'&&running&&st.dev){toMenu();return}
+  if(devKey(e))return;
   if((e.key==='Escape'||e.key==='p'||e.key==='P')&&running&&!st.dev){setPause(!paused);return}
   const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',' ':'u',ArrowDown:'d',s:'d'}[e.key];
   if(m){e.preventDefault();input(m)}
@@ -407,22 +435,16 @@ cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
 cv.addEventListener('pointerup',e=>{const t=tp.get(e.pointerId);tp.delete(e.pointerId);if(!t)return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
   if(Math.max(Math.abs(dx),Math.abs(dy))<SWIPE_MIN)return;
   if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')});
-{const rb=document.getElementById('run');let rid=null;
-  const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
-  const off=e=>{if(rid!==null&&e.pointerId!==rid)return;rid=null;hold=false;rb.classList.remove('on')};
-  rb.addEventListener('pointerdown',on);rb.addEventListener('pointerup',off);rb.addEventListener('pointercancel',off);rb.addEventListener('lostpointercapture',off);
-  rb.addEventListener('contextmenu',e=>e.preventDefault())}
 
-function begin(dev){reset();st.dev=!!dev;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=!st.dev;godUI();cv.focus?.()}
-function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
-function toMenu(){running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=true;hold=false;$('start').hidden=false;showBest()}
+function begin(dev){reset();st.dev=!!dev;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.()}
+function toMenu(){running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;devUI(false);hold=false;$('start').hidden=false;showBest()}
 let paused=false;
 function setPause(v){paused=v;$('paused').hidden=!v;if(!v)lt=performance.now()}
 function showBest(){$('bestStart').textContent=best?`Dein Rekord: ${best}`:''}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&running&&st&&!st.dev)setPause(true)});
 let deadAt=0;
 function toStart(){$('over').hidden=true;$('start').hidden=false;$('go').focus?.()}
-$('go').onclick=()=>begin(false);$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
+$('go').onclick=()=>begin(false);$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
 
 function crash(){
   if(st.dev)return;$('pause').hidden=true;
@@ -433,7 +455,7 @@ function crash(){
 
 // ===== Spiellogik pro Bild (Bewegung, Physik, Kollision) =====
 function update(dt){
-  const p=st.p;st.go=st.dev?(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8):1;
+  const p=st.p;st.go=st.dev?devGo(dt):1;
   if(!st.dev)st.speed=Math.min(MAX_SPEED,START_SPEED+st.dist*SPEED_GAIN);
   const mv=st.speed*dt*st.go;st.ph=(st.ph||0)+dt*st.speed*.85*st.go;
   st.dist+=mv;st.t+=dt;
@@ -482,7 +504,7 @@ function update(dt){
     if(dx>.6||o.z>.35||o.z+o.d<-.15)continue;
     const T=OT[o.t]||(o.top?OT.top:null),hit=!!(T&&T.hit(o,p,ph));
     if(!hit)continue;
-    if(st.dev){if(st.god)continue;if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}continue}
+    if(st.dev){blocked=devCollide(o,p,switching,blocked,unmove,mv);continue}
     if(o.g&&st.t-o.g<.4)continue;
     if(dx>.25&&switching){if(graze(o))return;continue}
     return crash();
@@ -814,12 +836,14 @@ function loop(t){if(t-lt<1000/64){requestAnimationFrame(loop);return}
   const t0=performance.now();
 if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*3.5)}draw();if(GLM)ctx.flush();
   const w=performance.now()-t0;we+=(w-we)*.05;
-  fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));if(st&&st.dev)$('devtag').textContent=`Dev · ${Math.round(fc2*1000/(t-fT))} FPS · ${we.toFixed(1)} ms · Stufe ${LOD} · ${GLM?'GPU':'CPU'}`;fc2=0;fT=t}
+  fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
   if(++fn>90){fn=0;if(lastF<57)good=0;if(we>11||lastF<54&&lastF>36&&running&&!paused){if(LOD<2)LOD++;else if(QS>.9){QS-=.1;resize()}}else if(we<6&&lastF>=57&&++good>8){good=0;if(QS<QB-.01){QS=Math.min(QB,QS+.05);resize()}else if(LOD>0)LOD--}}
   requestAnimationFrame(loop)}
-function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=!st.dev;godUI();$('pause').hidden=st.dev}else reset();showBest();lt=performance.now();requestAnimationFrame(loop)}
+function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;devUI(st.dev);godUI();$('pause').hidden=st.dev}else reset();showBest();lt=performance.now();requestAnimationFrame(loop)}
 try{window.claude?.hot?.snapshot?.(()=>({st,running}))}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+// ===== Offline (Service Worker, nur über http/https, z. B. GitHub Pages) =====
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 </script>
 
