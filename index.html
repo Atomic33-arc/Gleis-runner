@@ -124,6 +124,19 @@ const SLIDE_GRACE=.5,       // m: so weit darf man nach Balkenkontakt noch rutsc
       NOD_TIME=.3,          // s: Dauer des Nickens
       SHAKE_TIME=.3,        // s: Bildschirmruckeln
       SHAKE_AMP=.05;        // Ruckel-Stärke (Anteil der Bildeinheit U)
+// Spielfigur: Bewegung (Winkel in rad, Wege in m)
+const RUN_LEAN=.16,         // Vorlage des Oberkörpers beim Rennen
+      RUN_TWIST=.2,         // Oberkörper dreht gegen die Beine
+      RUN_SWAY=.035,        // Oberkörper schwingt zur Seite (über das Standbein)
+      RUN_SWAY_TILT=.05,    // und kippt dabei leicht mit
+      LEAN_LERP=10,         // wie schnell die Schräglage dem Spurwechsel folgt (1/s)
+      LEAN_FULL_V=3.5,      // Seitentempo in m/s, ab dem die volle Schräglage erreicht ist
+      LEAN_GROUND=.3,       // Spurwechsel am Boden: reinlehnen wie in eine Kurve
+      LEAN_AIR=.12,         // Spurwechsel im Sprung: nur leicht kippen
+      AIR_ARMS_OUT=.55,     // dabei Arme zur Balance seitlich raus
+      AIR_LEG_TRAIL=.35,    // und Beine ziehen hinterher
+      SLIDE_TURN=.7,        // Spurwechsel beim Rutschen: seitlich rüberdrehen
+      SLIDE_TILT=.12;       // und leicht auf die Seite kippen
 // ===== Grafik: WebGL-Übersetzer (GPU-Modus) =====
 function makeGL(gl,cv){
   const vs=`attribute vec2 p;attribute vec4 c;uniform vec2 r;varying vec4 v;void main(){v=c;gl_Position=vec4(p.x/r.x*2.-1.,1.-p.y/r.y*2.,0,1);}`,
@@ -478,7 +491,7 @@ function update(dt){
   const slow=1-STUMBLE_SLOW*Math.max(0,Math.min(1,((p.stun||0)-STUMBLE_TIME+STUMBLE_SLOW_TIME)/STUMBLE_SLOW_TIME));
   const mv=st.speed*dt*st.go*slow;st.ph=(st.ph||0)+dt*st.speed*.85*st.go*slow;
   st.dist+=mv;st.t+=dt;
-  p.x+=(LX(p.lane)-p.x)*Math.min(1,dt*LANE_LERP);
+  p.x+=(LX(p.lane)-p.x)*Math.min(1,dt*LANE_LERP);animPlayer(p,dt);
   p.roll=Math.max(0,p.roll-dt);
   for(const a of[st.obs,st.coinsL,st.bld,st.deco])for(const o of a)o.z-=mv;
   const py=p.y;p.vy-=(p.stm?STEAM_GRAVITY:GRAVITY)*dt;p.y+=p.vy*dt;
@@ -794,9 +807,6 @@ function drawObs(o,part){
     for(const k of[-.28,0,.28])box(o.x+k,1.0,o.z-.01,.12,.5,.01,'#1d2a38');
   }
 }
-// ===== Spielfigur =====
-function seg(x,a,b,t,col){const A=P(x,a[0],a[1]),B=P(x,b[0],b[1]),s=D/(Math.max(a[1],b[1])+D);ctx.strokeStyle=col;ctx.lineWidth=t*U*s;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()}
-function limb(r,a1,a2,l1,l2){const k=[r[0]-l1*Math.cos(a1),r[1]+l1*Math.sin(a1)];return[k,[k[0]-l2*Math.cos(a2),k[1]+l2*Math.sin(a2)]]}
 function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(z+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
 // ===== Deko (Bäume, Bänke, Laternen, Efeu) =====
 function drawDeco(o){
@@ -815,48 +825,76 @@ function drawDeco(o){
 function stumblePose(p){const h=p.hit,a=h?st.t-h.t:9;if(!h||a>STUMBLE_TIME||!(p.stun>0))return{tw:0,nod:0};
   if(h.k==='head')return{tw:0,nod:a<NOD_TIME?NOD_MAX*Math.sin(Math.PI*a/NOD_TIME):0};
   return{tw:h.s*TWIST_MAX*Math.min(1,a/.05)*Math.exp(-a*TWIST_DAMP)*Math.cos(a*TWIST_FREQ),nod:0}}
+// ===== Spielfigur =====
+// Animationszustand (nur Darstellung): geglättetes Seitentempo beim Spurwechsel, daraus Schräglage/Drehung
+function animPlayer(p,dt){p.sv=(p.sv||0)+((LX(p.lane)-p.x)*LANE_LERP-(p.sv||0))*Math.min(1,dt*LEAN_LERP)}
+// Mini-Gerüst: Rahmen F = {o: Ursprung in Weltkoordinaten, m: Drehmatrix 3x3}. Lokal: x quer, y hoch, z nach vorn.
+// rotm: erst drehen um die Hochachse (+ = Brust nach rechts), dann vorneigen (+ = Kopf nach vorn), dann kippen (+ = Kopf nach rechts)
+function rotm(yw,pt,rl){const cy=Math.cos(yw),sy=Math.sin(yw),cp=Math.cos(pt),sp=Math.sin(pt),cr=Math.cos(rl),sr=Math.sin(rl);
+  return[cr*cy+sr*sp*sy,sr*cp,cr*sy-sr*sp*cy, cr*sp*sy-sr*cy,cr*cp,-sr*sy-cr*sp*cy, -cp*sy,sp,cp*cy]}
+const wp=(F,x,y,z)=>{const m=F.m,o=F.o;return[o[0]+m[0]*x+m[1]*y+m[2]*z,o[1]+m[3]*x+m[4]*y+m[5]*z,o[2]+m[6]*x+m[7]*y+m[8]*z]};
+// Unterrahmen am lokalen Punkt (x,y,z) von F, zusätzlich gedreht um r
+function sub(F,x,y,z,r){const a=F.m,m=new Array(9);for(let i=0;i<9;i+=3)for(let j=0;j<3;j++)m[i+j]=a[i]*r[j]+a[i+1]*r[3+j]+a[i+2]*r[6+j];return{o:wp(F,x,y,z),m}}
+// Gedrehter Block (wie box: x Mitte, y unten, z vorn); zeichnet nur die Seiten, die zur Kamera zeigen
+const RBF=[[0,1,3,2],[4,5,7,6],[0,2,6,4],[1,3,7,5],[2,3,7,6],[0,1,5,4]], // Ecken je Seite: vorn, hinten, links, rechts, oben, unten
+      RBA=[2,2,0,0,1,1],RBN=[-1,1,-1,1,1,-1],RBS=[0,-.2,-.36,-.36,.32,-.5],W8=[],S8=[];
+function rbox(F,x,y,z,w,h,d,col){const m=F.m,w2=w/2,ey=camY+CH,e=LOD===0?'rgba(15,18,22,.35)':null;ctx.lineCap='butt'; // Kanten ohne runde Enden (GPU: sonst je Ecke ein Kreis)
+  for(let i=0;i<8;i++){const q=W8[i]=wp(F,x+(i&1?w2:-w2),y+(i&2?h:0),z+(i&4?d:0));S8[i]=P(q[0],q[1],q[2])}
+  for(let f=0;f<6;f++){const k=RBF[f],a=RBA[f],A=W8[k[0]],C=W8[k[2]]; // Seitenmitte = Mitte der Diagonale
+    if(RBN[f]*(m[a]*-(A[0]+C[0])/2+m[3+a]*(ey-(A[1]+C[1])/2)+m[6+a]*(-D-(A[2]+C[2])/2))<=0)continue;
+    qs(S8[k[0]],S8[k[1]],S8[k[2]],S8[k[3]],RBS[f]?shade(col,RBS[f]):col,e)}}
+// Glied als dicker Strich zwischen zwei lokalen Punkten
+function rseg(F,a,b,t,col){const A=wp(F,a[0],a[1],a[2]),B=wp(F,b[0],b[1],b[2]),pa=P(A[0],A[1],A[2]),pb=P(B[0],B[1],B[2]);
+  ctx.strokeStyle=col;ctx.lineWidth=t*U*D/(Math.max(A[2],B[2])+D);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(pa[0],pa[1]);ctx.lineTo(pb[0],pb[1]);ctx.stroke()}
+// Arm/Bein ab Wurzel r: Winkel a1/a2 (0 = nach unten, + = nach vorn), Längen l1/l2, o = Abspreizen zur Seite (Sinus, + = nach rechts)
+function limb3(r,a1,a2,l1,l2,o){const ky=-l1*Math.cos(a1),kz=l1*Math.sin(a1),fy=ky-l2*Math.cos(a2),fz=kz+l2*Math.sin(a2),c=Math.sqrt(Math.max(0,1-o*o));
+  return[[r[0]+o*l1,r[1]+ky*c,r[2]+kz*c],[r[0]+o*Math.hypot(fy,fz),r[1]+fy*c,r[2]+fz*c]]}
+const I3=[1,0,0,0,1,0,0,0,1],PC={shirt:'#ff7a1a',sleeve:'#e8661a',skin:'#f3c9a0',pants:'#1d2a38',shoe:'#f2f2f2',pack:'#2a9d8f',cap:'#0b5fd6'};
+// Bein: Oberschenkel, Unterschenkel, Schuh
+function leg(F,r,kn,ft){rseg(F,r,kn,.19,PC.pants);rseg(F,kn,ft,.16,PC.pants);rseg(F,[ft[0],ft[1]-.02,ft[2]-.02],[ft[0],ft[1]-.02,ft[2]+.12],.16,PC.shoe)}
+function arm(F,r,el,hd){rseg(F,r,el,.15,PC.sleeve);rseg(F,el,hd,.12,PC.skin)}
+// Kopf mit Kappe im Rahmen H (Ursprung = Halsansatz)
+function head(H){rbox(H,0,.04,-.12,.32,.23,.27,PC.skin);rbox(H,0,.24,-.14,.36,.08,.31,PC.cap);rbox(H,0,.22,.15,.28,.04,.12,PC.cap)}
+// Rennen und Springen. q = Spurwechsel (-1 links … 1 rechts), tw/nod = Taumeln. Gibt die Kopfhöhe zurück
+function drawRunner(p,x,q,tw,nod,gnd){
+  const ph=st.ph||0,go=st.go??1,sq=(p.land||0)/.18*.1,HIP=.48,y=p.y+(gnd?.05*Math.abs(Math.cos(ph))*go-sq:0);
+  // Schräglage: am Boden um die Füße (wie in einer Kurve), im Sprung leicht um die Hüfte
+  const bk=q*(gnd?LEAN_GROUND:LEAN_AIR),pv=gnd?0:HIP,B={o:[x-pv*Math.sin(bk),y+pv-pv*Math.cos(bk),.15],m:rotm(0,0,bk)};
+  const fa=Math.min(1,Math.max(0,(4-p.vy)/10)),trail=gnd?0:-q*AIR_LEG_TRAIL,out=gnd?0:Math.abs(q)*AIR_ARMS_OUT;
+  const legs=[-1,1].map(s=>{const f=ph+(s<0?0:Math.PI);let th,k;
+    if(gnd){th=.75*Math.sin(f)*go;k=.08+(.07+1.1*Math.max(0,Math.cos(f)))*go+sq*3}else{th=s<0?.9-.55*fa:-.35+.2*fa;k=s<0?1.5-1.05*fa:.5-.25*fa}
+    const r=[s*.12,HIP,0];return[r,...limb3(r,th,th-k,.26,.26,trail)]}).sort((a,b)=>b[2][2]-a[2][2]); // hinteres Bein zuerst
+  for(const L of legs)leg(B,...L);
+  // Oberkörper: vorgeneigt, dreht gegen die Beine und schwingt über das Standbein
+  const sw=gnd?Math.cos(ph)*go:0,lean=RUN_LEAN*(gnd?go:.4);
+  const T=sub(B,sw*RUN_SWAY,HIP,0,rotm(tw-(gnd?RUN_TWIST*Math.sin(ph)*go:0),lean,sw*RUN_SWAY_TILT));
+  const arms=[-1,1].map(s=>{const f=ph+(s<0?Math.PI:0);let a,b;
+    if(gnd){a=.8*Math.sin(f)*go;b=.25+1.25*go}else{a=s<0?2.5-.6*fa:-.7-1.4*fa;b=s<0?.3:.9-.5*fa}
+    const r=[s*.37,.33,0];return[r,...limb3(r,a,a+b,.22,.2,s*out)]});
+  for(const A of arms)if(A[1][2]>A[0][2])arm(T,...A); // Ellbogen vorn: hinter dem Körper
+  rbox(T,0,-.07,-.12,.38,.08,.25,PC.pants);rbox(T,0,.01,-.12,.4,.13,.25,PC.shirt);rbox(T,0,.13,-.15,.62,.24,.3,PC.shirt); // Hosenbund, Taille, breite Brust
+  head(sub(T,0,.37+nod*.3,-nod,rotm(0,-lean*.8,-sw*RUN_SWAY_TILT))); // Kopf bleibt fast aufrecht
+  rbox(T,0,.11,-.24,.36,.27,.09,PC.pack);
+  for(const A of arms)if(A[1][2]<=A[0][2])arm(T,...A);
+  return y+1.12}
+// Rutschen: vorderes Bein gestreckt, hinteres angewinkelt, Oberkörper zurückgelehnt, eine Hand stützt; beim Spurwechsel seitlich rüberdrehen
+function drawSlider(p,x,q,tw,nod,gnd){
+  const y=p.y,e=Math.min(1,(ROLL_TIME-p.roll)/.08,p.roll/.06),dn=(1-e)*.25,hy=.14+dn,fy=dn*.5;
+  if(gnd){const ga=ctx.globalAlpha;for(let i=0;i<4;i++){const k=(st.t*3+i*.25)%1;ctx.globalAlpha=ga*.5*(1-k);box(x+(i%2?.22:-.25)+Math.sin(i*7)*.1,y,.5-k*1.4,.12+k*.18,.08+k*.14,.12,'#a59c90')}ctx.globalAlpha=ga}
+  const F={o:[x,y,.15],m:rotm(q*SLIDE_TURN+tw,0,q*SLIDE_TILT)};
+  leg(F,[.14,hy,-.07],[.3,hy-.02,.19],[.44,.1+fy,.47]);   // gestrecktes Bein, weit vorn
+  leg(F,[-.12,hy,-.09],[-.5,.07+fy,.09],[-.02,.06+fy,.27]); // angewinkeltes Bein, Knie zur Seite
+  arm(F,[.3,hy+.36,-.23],[.44,hy+.42,-.09],[.46,hy+.6,.11]); // Arm nach vorn oben zum Ausbalancieren
+  rbox(F,0,hy-.04,-.17,.42,.2,.3,PC.shirt);rbox(F,0,hy+.12,-.29,.6,.22,.3,PC.shirt);rbox(F,0,hy+.04,-.42,.36,.24,.09,PC.pack);
+  head(sub(F,-.02,hy+.28+nod*.3,-.28-nod,I3));
+  arm(F,[-.3,hy+.32,-.31],[-.44,hy+.14,-.33],[-.52,.03,-.25]); // Stützhand hinten am Boden
+  return y+.8}
 function drawPlayer(){
-  const p=st.p,x=p.x+(p.stun>0?Math.sin(st.t*18)*.07*Math.min(1,p.stun):0),{tw,nod}=stumblePose(p),cw=Math.cos(tw),sw=Math.sin(tw);
-  const roll=p.roll>0,gr=groundAt(p.x),gnd=p.y<=gr+.02;
-  const ph=st.ph||0,go=st.go??1,sq=(p.land||0)/.18*.1;
+  const p=st.p,{tw,nod}=stumblePose(p),x=p.x+(p.stun>0?Math.sin(st.t*18)*.07*Math.min(1,p.stun):0);
+  const gr=groundAt(p.x),gnd=p.y<=gr+.02,q=Math.max(-1,Math.min(1,(p.sv||0)/LEAN_FULL_V));
   const sp=P(x,gr,0.1),sr=U*D/(0.1+D)*.32;
   ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(sp[0],sp[1],sr,sr*.3,0,0,7);ctx.fill();
-  let top;
-  if(roll){
-    // Slide: vorderes Bein gestreckt, hinteres angewinkelt, Oberkörper zurückgelehnt, eine Hand stützt
-    const y=p.y,e=Math.min(1,(ROLL_TIME-p.roll)/.08,p.roll/.06),dn=(1-e)*.25;top=y+.8;
-    const S=(a,b,t,c)=>{const A=P(a[0],a[1],a[2]),B=P(b[0],b[1],b[2]),k=D/(Math.max(a[2],b[2])+D);ctx.strokeStyle=c;ctx.lineWidth=t*U*k;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()};
-    const hy=y+.14+dn,J='#1d2a38',sh='#f2f2f2';
-    if(gnd){const ga=ctx.globalAlpha;for(let i=0;i<4;i++){const q=(st.t*3+i*.25)%1;ctx.globalAlpha=ga*.5*(1-q);box(x+(i%2?.22:-.25)+Math.sin(i*7)*.1,y,.5-q*1.4,.12+q*.18,.08+q*.14,.12,'#a59c90')}ctx.globalAlpha=ga}
-    // gestrecktes Bein (weit vorn)
-    const k1=[x+.3,hy-.02,.34],f1=[x+.44,y+.1+dn*.5,.62];S([x+.14,hy,.08],k1,.17,J);S(k1,f1,.15,J);S([f1[0],f1[1]-.02,f1[2]+.02],[f1[0],f1[1]+.13,f1[2]-.02],.16,sh);
-    // angewinkeltes Bein, Knie zur Seite, Fuß unter dem anderen Knie
-    const k2=[x-.5,y+.07+dn*.5,.24],f2=[x-.02,y+.06+dn*.5,.42];S([x-.12,hy,.06],k2,.17,J);S(k2,f2,.15,J);S([f2[0]-.04,f2[1],f2[2]],[f2[0]+.08,f2[1]+.04,f2[2]],.15,sh);
-    // Arm nach vorn oben zum Ausbalancieren
-    const e1=[x+.42,hy+.42,.06],h1=[x+.44,hy+.6,.26];S([x+.28,hy+.36,-.08],e1,.13,'#e8661a');S(e1,h1,.11,'#f3c9a0');
-    box(x,hy-.04,-.02,.46,.2,.3,'#ff7a1a');box(x,hy+.12,-.14,.44,.2,.3,'#ff7a1a');
-    box(x,hy+.04,-.27,.36,.24,.09,'#2a9d8f');
-    box(x-.02,hy+.32+nod*.3,-.26-nod,.34,.24,.28,'#f3c9a0');box(x-.02,hy+.52+nod*.3,-.28-nod,.38,.08,.34,'#0b5fd6');box(x-.02,hy+.5+nod*.3,.04-nod,.3,.04,.12,'#0b5fd6');
-    // Stützhand hinten am Boden
-    const e2=[x-.42,hy+.14,-.18],h2=[x-.5,y+.03,-.1];S([x-.26,hy+.32,-.16],e2,.13,'#e8661a');S(e2,h2,.11,'#f3c9a0');
-  }else{
-    const bob=gnd?.05*Math.abs(Math.cos(ph))*go-sq:0,y=p.y+bob,lean=gnd?.06*go:0,hip=[y+.5,.15];top=y+1.1;
-    const legs=[-1,1].map(s=>{const f=ph+(s<0?0:Math.PI);let th,k;
-      if(gnd){th=.7*Math.sin(f)*go;k=.08+(.07+1.1*Math.max(0,Math.cos(f)))*go+sq*3}else{const fa=Math.min(1,Math.max(0,(4-p.vy)/10));th=s<0?.9-.55*fa:-.35+.2*fa;k=s<0?1.5-1.05*fa:.5-.25*fa}
-      const[kn,ft]=limb(hip,th,th-k,.26,.26);return{s,kn,ft}}).sort((a,b)=>b.ft[1]-a.ft[1]);
-    for(const L of legs){const lx=x+L.s*.13;seg(lx,hip,L.kn,.17,'#1d2a38');seg(lx,L.kn,L.ft,.15,'#1d2a38');seg(lx,[L.ft[0]-.02,L.ft[1]-.02],[L.ft[0]-.02,L.ft[1]+.12],.15,'#f2f2f2')}
-    const lx=LX(p.lane)-p.x,ux=x+Math.sin(ph)*.03*go+lx*.14-sw*.08,hx=ux+lx*.06-sw*.04,sh=[y+.8,.15+lean],cz=.17+lean;
-    const arms=[-1,1].map(s=>{const f=ph+(s<0?Math.PI:0);let a,b;
-      if(gnd){a=.75*Math.sin(f)*go;b=.25+1.25*go}else{const fa=Math.min(1,Math.max(0,(4-p.vy)/10));a=s<0?2.5-.6*fa:-.7-1.4*fa;b=s<0?.3:.9-.5*fa}
-      const ss=[sh[0],sh[1]-s*.32*sw],[el,hd]=limb(ss,a,a+b,.22,.2);return{s,el,hd,sh:ss}});
-    const arm=A=>{const ax=ux+A.s*.32*cw;seg(ax,A.sh,A.el,.13,'#e8661a');seg(ax,A.el,A.hd,.11,'#f3c9a0')};
-    arms.filter(A=>A.el[1]>A.sh[1]).forEach(arm);
-    {const w=.5*Math.abs(cw)+.3*Math.abs(sw),d=.3*Math.abs(cw)+.5*Math.abs(sw);box(ux,y+.46,cz-d/2,w,.4,d,'#ff7a1a')}
-    box(hx,y+.86+nod*.3,.06+lean*1.5-nod,.34,.24,.28,'#f3c9a0');
-    box(hx,y+1.06+nod*.3,.04+lean*1.5-nod,.38,.08,.34,'#0b5fd6');box(hx,y+1.04+nod*.3,.36+lean*1.5-nod,.3,.04,.12,'#0b5fd6');
-    box(ux-.195*sw,y+.5,cz-.195*cw-.045,.38,.3,.09,'#2a9d8f'); // Rucksack dreht mit
-    arms.filter(A=>A.el[1]<=A.sh[1]).forEach(arm);
-  }
+  const top=p.roll>0?drawSlider(p,x,q,tw,nod,gnd):drawRunner(p,x,q,tw,nod,gnd);ctx.lineCap='butt';
   if(p.stun>0)for(let i=0;i<3;i++){const a=st.t*6+i*2.09;box(x+Math.cos(a)*.38,top+.18+Math.sin(a*2)*.04,.3+Math.sin(a)*.3,.11,.11,.03,'#ffd84a')}
 }
 
