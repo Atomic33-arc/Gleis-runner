@@ -78,8 +78,30 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
    1. (erledigt) Hindernistypen als eine Tabelle (Maße, Hitbox, Begehbarkeit, Zeichnen) statt verstreuter if-Ketten in update/groundAt/drawObs
    2. Lange Objekte (Zug, Gerüst, Vordach, Anbau) zentral in Stücke zerlegen statt je eigene Sonderfälle in draw()
    3. (erledigt) Streckenbau zusammenführen: spawnRow, Abschnitte (PAT) und Seitenspuren (spawnSide) mit gemeinsamen Helfern
-   4. Feste Zahlen als benannte Konstanten (Zugdach 2.2, Bahnsteig .25, Balkon 1.25, Spurbreite usw.)
+   4. (erledigt) Spielwerte als benannte Konstanten im Block „Einstellungen“ (Zeichen-Maße bleiben vorerst als Zahlen)
    5. Entwicklermodus-Code (God-Mode, Laufknopf, Blockieren, FPS-Anzeige) an einer Stelle bündeln */
+// ===== Einstellungen (Spielwerte an einer Stelle) =====
+// Tempo & Punkte
+const START_SPEED=12,MAX_SPEED=20,SPEED_GAIN=.003,      // Tempo in m/s, Zuwachs pro gelaufenem Meter
+      COIN_POINTS=10,BIG_COIN_VALUE=5,                  // Punkte je Münze, Wert einer großen Münze
+      PATTERN_K_MIN=1.25,PATTERN_K_GAIN=1.2,            // Streckungsfaktor K der Abschnitte (wächst mit Tempo)
+      ROW_GAP_MAX=17,ROW_GAP_MIN=9,ROW_GAP_SHRINK=.004; // Abstand zwischen Hindernis-Abschnitten
+// Spuren & Höhen
+const LANE_MAX=2,          // Spuren -2..2 (±2 = Gehwege)
+      SIDE_X=2.2,          // x-Position der Gehwege
+      SIDE_SNAP=1.6,       // ab diesem |x| zählt eine Position als Gehweg
+      PLAT_EDGE=1.72,      // ab diesem |x| steht man auf dem Bahnsteig
+      PLAT=.25,            // Höhe Bahnsteig/Gehweg
+      ROOF=2.2,            // Dachhöhe Zug/Gerüst Ebene 1/Bürodecke, Standard-Rampenhöhe
+      SCAF_TOP2=3.7,       // Gerüst Ebene 2
+      BALC_TOP=1.25,       // Balkonplatte
+      ANNEX_TOP=2.25;      // Anbau und Vordach
+// Spielfigur & Physik
+const JUMP_V=7,GRAVITY=15,STEAM_GRAVITY=45,DIVE_V=-16,  // Sprung, Schwerkraft (normal / nach Dampfstoß), Abtauchen
+      STEAM_V=22,GRIND_POP_V=9.3,                       // Dampf-Gully-Stoß, Absprung am Grind-Ende
+      ROLL_TIME=.65,COYOTE=.22,JUMP_BUFFER=.16,         // Rutschdauer, Sprung-Nachfrist, Sprung-Puffer (s)
+      LANE_LERP=14,STUN_TIME=1.6,                       // Spurwechsel-Tempo, Schonzeit nach Streifer (s)
+      SWIPE_MIN=24;                                     // Mindest-Wischweg in px
 // ===== Grafik: WebGL-Übersetzer (GPU-Modus) =====
 function makeGL(gl,cv){
   const vs=`attribute vec2 p;attribute vec4 c;uniform vec2 r;varying vec4 v;void main(){v=c;gl_Position=vec4(p.x/r.x*2.-1.,1.-p.y/r.y*2.,0,1);}`,
@@ -181,7 +203,7 @@ try{best=+localStorage.getItem('gr-best')||0}catch(e){}
 
 // ===== Spielzustand =====
 function reset(){
-  st={dist:0,speed:12,coins:0,obs:[],coinsL:[],bld:[],deco:[],sp:[],blk:[],side:[26,40],nextRow:30,busy:[0,0,0],
+  st={dist:0,speed:START_SPEED,coins:0,obs:[],coinsL:[],bld:[],deco:[],sp:[],blk:[],side:[26,40],nextRow:30,busy:[0,0,0],
       p:{lane:0,x:0,y:0,vy:0,roll:0},t:0};
   st.bEnd=[-4,-4];for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
   for(let z=-2;z<FAR;z+=3.2)addDeco(z);
@@ -199,11 +221,11 @@ function ivyWall(b){const r=rnd(b.s+7),out=[],n=2+(r()*3|0);
 function ivyGround(o){const r=rnd(o.seed),out=[];const n=30+(r()*25|0),reach=o.reach;
   for(let i=0;i<n;i++){const t=r()**1.4,dx=-o.s*t*reach,dz=(r()-.5)*(1.8-t);out.push([dx,dz,.2+r()*.18,r()*5|0])}
   return out.sort((a,b)=>b[1]-a[1])}
-const LX=l=>Math.abs(l)>1?Math.sign(l)*2.2:l,XI=x=>Math.abs(x)>1.6?Math.sign(x)*2:Math.round(x),FL=x=>Math.abs(x)>1.72?.25:0;
+const LX=l=>Math.abs(l)>1?Math.sign(l)*SIDE_X:l,XI=x=>Math.abs(x)>SIDE_SNAP?Math.sign(x)*LANE_MAX:Math.round(x),FL=x=>Math.abs(x)>PLAT_EDGE?PLAT:0;
 const blocked=(s,z)=>st.blk.some(b=>b.s===s&&z>b.a-1&&z<b.b+1);
 // Gehweg-Deko mit Hitbox (Baum = fest, Bank/Mülleimer = begehbar); auch von Abschnitten genutzt
 const PROP={tree:{d:.6,hd:.55,solid:1},bench:{d:1,top:.82},bin:{d:.3,top:.78}};
-function sideProp(k,s,z){const p=PROP[k],x=s*2.2;st.deco.push({k,s,x,z,d:p.d});st.obs.push(p.solid?{t:'dec',solid:1,x,z,d:p.hd}:{t:'dec',x,z,d:p.d,top:p.top})}
+function sideProp(k,s,z){const p=PROP[k],x=s*SIDE_X;st.deco.push({k,s,x,z,d:p.d});st.obs.push(p.solid?{t:'dec',solid:1,x,z,d:p.hd}:{t:'dec',x,z,d:p.d,top:p.top})}
 function addDeco(z){
   for(const s of[-1,1]){const r=Math.random(),zz=z+Math.random()*1.5;
     if(Math.random()<.35&&!st.obs.some(o=>o.t==='office'&&z>o.z-4&&z<o.z+o.d+2))st.deco.push({k:'ivy',s,x:s*1.95,z:z+Math.random()*3,d:1,seed:Math.random()*1e4|0,reach:.3+Math.random()*1.3});
@@ -228,9 +250,9 @@ const O=o=>{st.obs.push(o);return o},C=(x,y,z)=>st.coinsL.push({x,y,z}),LI=l=>l+
 const CANC=['#7a2f2f','#2f4a5e','#4b5d3a','#8a6a2a'];
 function coins(l,za,zb,y,st2=1.2){for(let z=za;z<=zb;z+=st2)C(l,typeof y==='function'?y(z):y,z)}
 // Rampe vor ein Objekt setzen (nur wenn on); gibt zurück, wo das Objekt dahinter anfängt
-function ramp(x,z,on,h=2.2,d=4){if(!on)return z;O({t:'ramp',x,z,d,h});return z+d}
+function ramp(x,z,on,h=ROOF,d=4){if(!on)return z;O({t:'ramp',x,z,d,h});return z+d}
 // Münzbogen die Rampe hoch
-function rampCoins(x,z,h=2.2){coins(x,z+.8,z+3.6,q=>h*(q-z)/4+.4)}
+function rampCoins(x,z,h=ROOF){coins(x,z+.8,z+3.6,q=>h*(q-z)/4+.4)}
 // --- Kleine Hindernisse ---
 const crate=(x,z)=>O({t:'crate',x,z,d:1.6,top:1}),
       low=(x,z)=>O({t:'low',x,z,d:.35,h:.55,top:.55}),
@@ -238,27 +260,27 @@ const crate=(x,z)=>O({t:'crate',x,z,d:1.6,top:1}),
       bent=(x,z)=>O({t:'bent',x,z,d:1.3}),
       steam=(x,z)=>O({t:'steam',x,z,d:.9});
 // --- Große Objekte auf den Gleisen (l = -1/0/1) ---
-function mTrain(l,z,d,rmp){const tz=ramp(l,z,rmp);O({t:'train',x:l,z:tz,d,h:2.2,top:2.2,r:!!rmp,c:pick(TC)});st.busy[LI(l)]=Math.max(st.busy[LI(l)],tz+d+1);return tz}
-function mScaf(l,z,rmp,d=8.4){const sz=ramp(l,z,rmp);O({t:'scaf',x:l,z:sz,d,top:2.2,tops:[2.2,3.7],r:!!rmp});O({t:'scaf',nd:1,x:l*2.2,z:sz,d,top:2.2,tops:[2.2,3.7]});clearSide(l,sz-1,sz+d+.6);anchorBld(l,sz-1.2,d+2.4,'bau');return sz}
-function mBalc(l,z){const ab=anchorBld(l,z-1.5,4.4,'balk');O({t:'balc',x:l,z,d:1.4,top:1.25,c:ab.c});O({t:'balc',nd:1,x:l*2.2,z,d:1.4,top:1.25});clearSide(l,z-1,z+2)}
+function mTrain(l,z,d,rmp){const tz=ramp(l,z,rmp);O({t:'train',x:l,z:tz,d,h:ROOF,top:ROOF,r:!!rmp,c:pick(TC)});st.busy[LI(l)]=Math.max(st.busy[LI(l)],tz+d+1);return tz}
+function mScaf(l,z,rmp,d=8.4){const sz=ramp(l,z,rmp);O({t:'scaf',x:l,z:sz,d,top:ROOF,tops:[ROOF,SCAF_TOP2],r:!!rmp});O({t:'scaf',nd:1,x:l*SIDE_X,z:sz,d,top:ROOF,tops:[ROOF,SCAF_TOP2]});clearSide(l,sz-1,sz+d+.6);anchorBld(l,sz-1.2,d+2.4,'bau');return sz}
+function mBalc(l,z){const ab=anchorBld(l,z-1.5,4.4,'balk');O({t:'balc',x:l,z,d:1.4,top:BALC_TOP,c:ab.c});O({t:'balc',nd:1,x:l*SIDE_X,z,d:1.4,top:BALC_TOP});clearSide(l,z-1,z+2)}
 function mCart(l,z,rmp){const cz=ramp(l,z,rmp,1.2,2.5);O({t:'cart',x:l,z:cz,d:2.6,top:1.2,r:!!rmp});return cz}
 // --- Große Objekte auf dem Gehweg (s = -1/1, x = s*2.2); mit Rampe gibt's den Münzbogen gleich dazu ---
-function mAnnex(s,z,d,rmp){const x=s*2.2;if(rmp)rampCoins(x,z,2.25);const az=ramp(x,z,rmp,2.25);
-  const ab=anchorBld(s,az-1,d+2);O({t:'annex',x,z:az,d,top:2.25,r:rmp,c:ab.c,sd:Math.random()*99|0});return az}
-function mCanopy(s,z,d,rmp){const x=s*2.2;if(rmp)rampCoins(x,z,2.25);const cz=ramp(x,z,rmp,2.25);
-  O({t:'canopy',x,z:cz,d,top:2.25,r:rmp,c:pick(CANC)});anchorBld(s,cz-1,d+2);return cz}
-function mSideScaf(s,z,rmp){const x=s*2.2;if(rmp)rampCoins(x,z);const sz=ramp(x,z,rmp);
-  O({t:'scaf',x,z:sz,d:8.4,top:2.2,tops:[2.2,3.7],r:rmp});anchorBld(s,sz-1.2,10.8,'bau');return sz}
+function mAnnex(s,z,d,rmp){const x=s*SIDE_X;if(rmp)rampCoins(x,z,ANNEX_TOP);const az=ramp(x,z,rmp,ANNEX_TOP);
+  const ab=anchorBld(s,az-1,d+2);O({t:'annex',x,z:az,d,top:ANNEX_TOP,r:rmp,c:ab.c,sd:Math.random()*99|0});return az}
+function mCanopy(s,z,d,rmp){const x=s*SIDE_X;if(rmp)rampCoins(x,z,ANNEX_TOP);const cz=ramp(x,z,rmp,ANNEX_TOP);
+  O({t:'canopy',x,z:cz,d,top:ANNEX_TOP,r:rmp,c:pick(CANC)});anchorBld(s,cz-1,d+2);return cz}
+function mSideScaf(s,z,rmp){const x=s*SIDE_X;if(rmp)rampCoins(x,z);const sz=ramp(x,z,rmp);
+  O({t:'scaf',x,z:sz,d:8.4,top:ROOF,tops:[ROOF,SCAF_TOP2],r:rmp});anchorBld(s,sz-1.2,10.8,'bau');return sz}
 // --- Gehweg freiräumen ---
 // Deko (Bäume, Bänke, Mülleimer) im Bereich entfernen und dort keine neue setzen
 function clearSide(s,a,b){st.blk.push({s,a,b});const inR=o=>o.z+o.d>a-1&&o.z<b+1&&Math.sign(o.x)===s;
   st.deco=st.deco.filter(o=>!(inR(o)&&(o.k==='tree'||o.k==='bench'||o.k==='bin')));st.obs=st.obs.filter(o=>!(o.t==='dec'&&inR(o)))}
 // Gehweg für einen Abschnitt komplett reservieren: Seiten-Generator räumt dort und springt dahinter
-function claimSide(s,a,b){const x=s*2.2;st.obs=st.obs.filter(o=>!(Math.abs(o.x-x)<.3&&!o.nd&&o.z<b&&o.z+o.d>a));st.coinsL=st.coinsL.filter(c=>!(Math.abs(c.x-x)<.3&&c.z>a-1&&c.z<b));
+function claimSide(s,a,b){const x=s*SIDE_X;st.obs=st.obs.filter(o=>!(Math.abs(o.x-x)<.3&&!o.nd&&o.z<b&&o.z+o.d>a));st.coinsL=st.coinsL.filter(c=>!(Math.abs(c.x-x)<.3&&c.z>a-1&&c.z<b));
   clearSide(s,a,b);const i=s<0?0:1;st.side[i]=Math.max(st.side[i],b+4)}
 // --- Büroviertel ---
 // Hochhaus mit Büro-Parcours: drinnen Schreibtische/Kopierer/Trennwände, am Ende große 50er-Münze
-function mTower(oz,L,pl,last){O({t:'office',x:0,z:oz,d:L});for(let l=-2;l<=2;l++)O({t:'ofl',x:LX(l),z:oz,d:L,top:2.2,tops:[2.2],nd:1});
+function mTower(oz,L,pl,last){O({t:'office',x:0,z:oz,d:L});for(let l=-2;l<=2;l++)O({t:'ofl',x:LX(l),z:oz,d:L,top:ROOF,tops:[ROOF],nd:1});
   for(let r=0,zz=oz+3;zz<oz+L-7;r++,zz+=7.5*K){const dl=Math.min(6,oz+L-2-zz);
     if(r%2===0){for(const l of[-2,2]){O({t:'desk',x:LX(l),z:zz,d:dl,top:2.8});coins(LX(l),zz+.6,zz+dl-.6,3.15)}O({t:'ibar',x:0,z:zz+dl/2,d:.3});C(0,2.6,zz+dl/2-1.5)}
     else{const sd=Math.random()<.5?-1:1;O({t:'desk',x:sd,z:zz,d:dl,top:2.8});coins(sd,zz+.6,zz+dl-.6,3.15);O({t:'copier',x:LX(-2*sd),z:zz+dl/2,d:.7});O({t:'ibar',x:-sd,z:zz+1,d:.3});C(-sd,2.6,zz+.4)}}
@@ -319,15 +341,15 @@ const PAT=[
     return Math.max(25,13.5*K+3)}
 ];
 // --- Seitenspuren (Gehwege): Anbau, Vordach, Gerüst oder Münzen; gibt die Länge zurück ---
-function spawnSide(s,z){const x=s*2.2,r=Math.random();
+function spawnSide(s,z){const x=s*SIDE_X,r=Math.random();
   if(r<.3){const rmp=Math.random()<.5,d=7+Math.random()*7|0,az=mAnnex(s,z,d,rmp);clearSide(s,z,az+d);coins(x,az+.6,az+d-.6,2.6);return az+d-z}
   if(r<.55){const rmp=Math.random()<.55,d=6+Math.random()*6|0,cz=mCanopy(s,z,d,rmp);clearSide(s,z,cz+d);coins(x,cz+.6,cz+d-.6,2.6);return cz+d-z}
   if(r<.75){const sz=mSideScaf(s,z,Math.random()<.6);clearSide(s,z,z+13);coins(x,sz+1,sz+7.5,Math.random()<.5?2.55:4.05);return sz+8.4-z}
   if(r<.85){coins(x,z,z+6,.6);return 6}
   return 4}
 // --- Auswahl: am Anfang und ab und zu eine Zufallsreihe, sonst ein Abschnitt ---
-let K=1.25;
-function spawnChunk(z){const s=Math.random()<.5?-1:1;K=Math.max(1.25,st.speed/12*1.2);
+let K=PATTERN_K_MIN;
+function spawnChunk(z){const s=Math.random()<.5?-1:1;K=Math.max(PATTERN_K_MIN,st.speed/START_SPEED*PATTERN_K_GAIN);
   if(st.dist<40||Math.random()<.12){spawnRow(z);return 0}
   return pick(PAT)(z,s)}
 // Zufallsreihe: eine freie Spur bleibt immer offen, max. 2 Züge gleichzeitig
@@ -358,10 +380,10 @@ function spawnRow(z){
 // ===== Steuerung =====
 function input(a){
   if(!running)return;const p=st.p;
-  if(a==='l'&&p.lane>-2)p.lane--;
-  if(a==='r'&&p.lane<2)p.lane++;
-  if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=7;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=.16}
-  if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=-16;p.roll=.65}
+  if(a==='l'&&p.lane>-LANE_MAX)p.lane--;
+  if(a==='r'&&p.lane<LANE_MAX)p.lane++;
+  if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=JUMP_V;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=JUMP_BUFFER}
+  if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=DIVE_V;p.roll=ROLL_TIME}
 }
 let hold=false;
 addEventListener('keyup',e=>{if(e.key==='Shift')hold=false});
@@ -383,7 +405,7 @@ document.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefaul
 cv.addEventListener('pointerdown',e=>{tp.set(e.pointerId,[e.clientX,e.clientY])});
 cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
 cv.addEventListener('pointerup',e=>{const t=tp.get(e.pointerId);tp.delete(e.pointerId);if(!t)return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
-  if(Math.max(Math.abs(dx),Math.abs(dy))<24)return;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<SWIPE_MIN)return;
   if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')});
 {const rb=document.getElementById('run');let rid=null;
   const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
@@ -404,7 +426,7 @@ $('go').onclick=()=>begin(false);$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafi
 
 function crash(){
   if(st.dev)return;$('pause').hidden=true;
-  running=false;deadAt=performance.now();const sc=Math.floor(st.dist)+st.coins*10;
+  running=false;deadAt=performance.now();const sc=Math.floor(st.dist)+st.coins*COIN_POINTS;
   if(sc>best){best=sc;try{localStorage.setItem('gr-best',best)}catch(e){}}
   $('final').textContent=sc;$('best').textContent=`${st.coins} Münzen · Rekord: ${best}`;$('over').hidden=false;
 }
@@ -412,28 +434,28 @@ function crash(){
 // ===== Spiellogik pro Bild (Bewegung, Physik, Kollision) =====
 function update(dt){
   const p=st.p;st.go=st.dev?(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8):1;
-  if(!st.dev)st.speed=Math.min(20,12+st.dist*0.003);
+  if(!st.dev)st.speed=Math.min(MAX_SPEED,START_SPEED+st.dist*SPEED_GAIN);
   const mv=st.speed*dt*st.go;st.ph=(st.ph||0)+dt*st.speed*.85*st.go;
   st.dist+=mv;st.t+=dt;
-  p.x+=(LX(p.lane)-p.x)*Math.min(1,dt*14);
+  p.x+=(LX(p.lane)-p.x)*Math.min(1,dt*LANE_LERP);
   p.roll=Math.max(0,p.roll-dt);
   for(const a of[st.obs,st.coinsL,st.bld,st.deco])for(const o of a)o.z-=mv;
-  const py=p.y;p.vy-=(p.stm?45:15)*dt;p.y+=p.vy*dt;
+  const py=p.y;p.vy-=(p.stm?STEAM_GRAVITY:GRAVITY)*dt;p.y+=p.vy*dt;
   const gr=groundAt(p.x,py);
   const rh=rampAt(p.x);
   if(p.y<gr&&(py>=gr-.45||rh>=gr-.3)){p.y=gr;p.vy=Math.max(0,p.vy)}
   else if(p.y<rh){p.y=rh;p.vy=Math.max(0,p.vy)}
   else{const fl=FL(p.x);if(p.y<fl){p.y=fl;p.vy=Math.max(0,p.vy)}}
-  p.coy=p.vy<=0&&p.y<=groundAt(p.x)+.02?.22:Math.max(0,(p.coy||0)-dt);
-  if(p.jb>0){p.jb-=dt;if(p.coy>0&&p.vy<=0){p.vy=7;p.roll=0;p.coy=0;p.jb=0}}
+  p.coy=p.vy<=0&&p.y<=groundAt(p.x)+.02?COYOTE:Math.max(0,(p.coy||0)-dt);
+  if(p.jb>0){p.jb-=dt;if(p.coy>0&&p.vy<=0){p.vy=JUMP_V;p.roll=0;p.coy=0;p.jb=0}}
   let gb=null;for(const o of st.obs)if(o.t==='bent'&&Math.abs(o.x-p.x)<=.35&&o.z<=0&&o.z+o.d>=0)gb=o;
-  if(gb){const t=-gb.z/gb.d,sf=t*t*.8;if(p.y<=sf+.15&&p.vy<=.5){p.y=sf;p.vy=0;p.grind=1;p.coy=.22;
+  if(gb){const t=-gb.z/gb.d,sf=t*t*.8;if(p.y<=sf+.15&&p.vy<=.5){p.y=sf;p.vy=0;p.grind=1;p.coy=COYOTE;
     for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()<.5?-.13:.13),y:p.y+.03,z:.1,vx:(Math.random()-.5)*1.6,vy:1+Math.random()*2.6,vz:-(2+Math.random()*5),life:.2+Math.random()*.3})}}
-  else if(p.grind){p.grind=0;if(p.y<1.2){p.vy=9.3;p.roll=0;p.coy=0}}
+  else if(p.grind){p.grind=0;if(p.y<1.2){p.vy=GRIND_POP_V;p.roll=0;p.coy=0}}
   {const of=st.obs.find(o=>o.t==='office'&&o.z<.35&&o.z+o.d>-.3&&Math.abs(p.x)<3.3);if(of){const cap=p.y>=1.9?3.25:.75;if(p.y>cap&&p.y<cap+.6){p.y=cap;p.vy=Math.min(0,p.vy)}}}
   const onG=p.y<=groundAt(p.x)+.02;if(onG&&p.wasG===false)p.land=.18;p.wasG=onG;p.land=Math.max(0,(p.land||0)-dt);
   for(let i=0;i<3;i++)st.busy[i]-=mv;st.nextRow-=mv;
-  while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(9,17-st.dist*0.004)}
+  while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(ROW_GAP_MIN,ROW_GAP_MAX-st.dist*ROW_GAP_SHRINK)}
   // nur neu filtern, wenn wirklich etwas weg muss (spart pro Bild mehrere neue Listen -> weniger Ruckler durch Speicherbereinigung)
   if(st.obs.some(o=>o.z+o.d<=-3))st.obs=st.obs.filter(o=>o.z+o.d>-3);if(st.coinsL.some(o=>o.z<=-3||o.got))st.coinsL=st.coinsL.filter(o=>o.z>-3&&!o.got);if(st.bld.some(o=>o.z+o.d<=-4))st.bld=st.bld.filter(o=>o.z+o.d>-4);
   if(!st.bEnd)st.bEnd=[FAR+5,FAR+5];st.bEnd[0]-=mv;st.bEnd[1]-=mv;for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
@@ -441,7 +463,7 @@ function update(dt){
   for(let i=0;i<2;i++)while(st.side[i]<FAR-10){const z=Math.max(st.side[i],10);st.side[i]=z+spawnSide(i?1:-1,z)+8+Math.random()*10}
   if(st.deco.some(o=>o.z+o.d<=-4))st.deco=st.deco.filter(o=>o.z+o.d>-4);const ld=st.deco.reduce((m,b)=>Math.max(m,b.z),0);if(ld<FAR-4)addDeco(ld+3);
   // Dampf-Gully: drüberlaufen schleudert hoch (Scheitel ~4.4, reicht aufs obere Gerüst)
-  for(const o of st.obs)if(o.t==='steam'&&!o.used&&Math.abs(o.x-p.x)<=.42&&o.z<=.25&&o.z+o.d>=-.15&&p.y<.08){o.used=1;o.jet=.45;p.vy=22;p.stm=1;p.roll=0;p.coy=0;p.grind=0;st.flash=Math.max(st.flash||0,.06);
+  for(const o of st.obs)if(o.t==='steam'&&!o.used&&Math.abs(o.x-p.x)<=.42&&o.z<=.25&&o.z+o.d>=-.15&&p.y<.08){o.used=1;o.jet=.45;p.vy=STEAM_V;p.stm=1;p.roll=0;p.coy=0;p.grind=0;st.flash=Math.max(st.flash||0,.06);
     st.pf=st.pf||[];for(let i=0;i<30;i++)st.pf.push({x:o.x+(Math.random()-.5)*.9,y:.05+Math.random()*.3,z:o.z+o.d/2+(Math.random()-.5)*.6,vx:(Math.random()-.5)*3,vy:2+Math.random()*4,r:.2+Math.random()*.2,life:.8+Math.random()*.6,m:1.2})}
   // Hochdruck-Strahl: nach dem Auslösen kurz eine enge, sehr schnelle Dampfsäule
   for(const o of st.obs)if(o.t==='steam'&&o.jet>0){o.jet-=dt;for(let i=0;i<Math.ceil(dt*140);i++)(st.pf=st.pf||[]).push({x:o.x+(Math.random()-.5)*.25,y:.05,z:o.z+o.d/2+(Math.random()-.5)*.2,vx:(Math.random()-.5)*.6,vy:14+Math.random()*10,r:.12+Math.random()*.1,life:.6+Math.random()*.4,m:1.1})}
@@ -460,17 +482,17 @@ function update(dt){
     if(dx>.6||o.z>.35||o.z+o.d<-.15)continue;
     const T=OT[o.t]||(o.top?OT.top:null),hit=!!(T&&T.hit(o,p,ph));
     if(!hit)continue;
-    if(st.dev){if(st.god)continue;if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-2,Math.min(2,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}continue}
+    if(st.dev){if(st.god)continue;if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}continue}
     if(o.g&&st.t-o.g<.4)continue;
     if(dx>.25&&switching){if(graze(o))return;continue}
     return crash();
   }
-  for(const c of st.coinsL)if(Math.abs(c.x-p.x)<.5&&c.z<.5&&c.z>-.4&&Math.abs(c.y-(p.y+.4))<.8){c.got=1;st.coins+=c.big?5:1;if(c.big)st.flash=.15}
-  $('score').textContent=Math.floor(st.dist)+st.coins*10;$('coins').textContent='● '+st.coins;
+  for(const c of st.coinsL)if(Math.abs(c.x-p.x)<.5&&c.z<.5&&c.z>-.4&&Math.abs(c.y-(p.y+.4))<.8){c.got=1;st.coins+=c.big?BIG_COIN_VALUE:1;if(c.big)st.flash=.15}
+  $('score').textContent=Math.floor(st.dist)+st.coins*COIN_POINTS;$('coins').textContent='● '+st.coins;
 }
 
 function graze(o){const p=st.p;o.g=st.t;if(st.dev)return false;if(p.stun>0){crash();return true}
-  if(LX(p.lane)===o.x)p.lane=Math.max(-2,Math.min(2,XI(o.x)+Math.sign(p.x-o.x)));st.p.stun=1.6;st.flash=.25;return false}
+  if(LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));st.p.stun=STUN_TIME;st.flash=.25;return false}
 function groundAt(x,yr){
   const lim=(yr??st.p.y)+.45;let g=FL(x);
   for(const o of st.obs){
@@ -483,7 +505,6 @@ function groundAt(x,yr){
 }
 // ===== Hindernis-Tabelle: Hitbox (hit) und Zerlegung langer Objekte (chunk) =====
 // hit(o,p,ph): true = Spieler steckt im Hindernis (Absturz/Streifer). ph = aktuelle Spielerhöhe.
-const ROOF=2.2,PLAT=.25;
 const onRamp=o=>o.r&&rampAt(st.p.x)>.3;
 const OT={
   high:  {hit:(o,p,ph)=>p.y+ph>.95&&p.y<1.42},                 // gelber Balken: drunter rutschen
@@ -749,7 +770,7 @@ function drawPlayer(){
   let top;
   if(roll){
     // Slide: vorderes Bein gestreckt, hinteres angewinkelt, Oberkörper zurückgelehnt, eine Hand stützt
-    const y=p.y,e=Math.min(1,(.65-p.roll)/.08,p.roll/.06),dn=(1-e)*.25;top=y+.8;
+    const y=p.y,e=Math.min(1,(ROLL_TIME-p.roll)/.08,p.roll/.06),dn=(1-e)*.25;top=y+.8;
     const S=(a,b,t,c)=>{const A=P(a[0],a[1],a[2]),B=P(b[0],b[1],b[2]),k=D/(Math.max(a[2],b[2])+D);ctx.strokeStyle=c;ctx.lineWidth=t*U*k;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke()};
     const hy=y+.14+dn,J='#1d2a38',sh='#f2f2f2';
     if(gnd){const ga=ctx.globalAlpha;for(let i=0;i<4;i++){const q=(st.t*3+i*.25)%1;ctx.globalAlpha=ga*.5*(1-q);box(x+(i%2?.22:-.25)+Math.sin(i*7)*.1,y,.5-q*1.4,.12+q*.18,.08+q*.14,.12,'#a59c90')}ctx.globalAlpha=ga}
