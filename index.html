@@ -109,7 +109,7 @@ const JUMP_V=7,GRAVITY=15,STEAM_GRAVITY=45,DIVE_V=-16,  // Sprung, Schwerkraft (
       STEAM_V=22,GRIND_POP_V=9.3,                       // Dampf-Gully-Stoß, Absprung am Grind-Ende
       ROLL_TIME=.65,COYOTE=.22,JUMP_BUFFER=.16,         // Rutschdauer, Sprung-Nachfrist, Sprung-Puffer (s)
       LANE_LERP=14,                                     // Spurwechsel-Tempo
-      SWIPE_MIN=24;                                     // Mindest-Wischweg in px
+      SWIPE_MIN=15;                                     // Mindest-Wischweg in px
 // Rutschen & Taumeln
 const SLIDE_GRACE=.5,       // m: so weit darf man nach Balkenkontakt noch rutschen und kommt sauber durch
       HEAD_GRACE=.5,        // m: danach noch rutschen = Kopf gestreift (Taumeln); später = tot
@@ -459,11 +459,15 @@ addEventListener('keydown',e=>{
 const tp=new Map();
 for(const ev of['touchmove','gesturestart','gesturechange'])document.addEventListener(ev,e=>{if(!e.target.closest?.('.card'))e.preventDefault()},{passive:false});
 document.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
-cv.addEventListener('pointerdown',e=>{tp.set(e.pointerId,[e.clientX,e.clientY])});
-cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
-cv.addEventListener('pointerup',e=>{const t=tp.get(e.pointerId);tp.delete(e.pointerId);if(!t)return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
+// Wischen: löst schon während der Bewegung aus, sobald SWIPE_MIN erreicht ist.
+// Pro Berührung nur eine Richtung; t[2]=1 heißt "verbraucht" bis zum Abheben.
+function swipeCheck(e){const t=tp.get(e.pointerId);if(!t||t[2])return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
   if(Math.max(Math.abs(dx),Math.abs(dy))<SWIPE_MIN)return;
-  if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')});
+  t[2]=1;if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')}
+cv.addEventListener('pointerdown',e=>{tp.set(e.pointerId,[e.clientX,e.clientY,0])});
+cv.addEventListener('pointermove',swipeCheck);
+cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
+cv.addEventListener('pointerup',e=>{swipeCheck(e);tp.delete(e.pointerId)});
 
 function begin(dev){reset();st.dev=!!dev;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.()}
 function toMenu(){running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;devUI(false);hold=false;$('start').hidden=false;showBest()}
