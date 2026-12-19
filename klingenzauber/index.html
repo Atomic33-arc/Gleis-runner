@@ -78,7 +78,7 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
     <p>Wenn es eng wird, ball die Hand zur Faust und reiß sie dann auf, wie eine Explosion. Das ist der Klingensturm: Eine Druckwelle rollt übers Feld und schleudert Roboter und Drohnen weg. Die schweren Mechs halten sie aus und rutschen nur ein Stück zurück. Danach braucht er 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
-    <p>Halt die Hand gerade wie ein Messer, alle Finger gestreckt und eng zusammen, auch der Daumen gerade, am besten halb schräg zur Kamera. Dann wisch sie schnell waagrecht zur Seite, und die Bodenklinge fährt knapp über der Straße durchs ganze Feld und schneidet Roboter und Mechs an den Beinen durch. Auch sie braucht 10 Sekunden zum Nachladen. Am PC: Taste G.</p>
+    <p>Mach eine Faust, nur der Zeigefinger zeigt nach oben. Wisch die Hand dann schnell waagrecht zur Seite. Die Bodenklinge kommt von der Seite, von der du wischst, und fährt knapp über der Straße durchs ganze Feld und schneidet Roboter und Mechs an den Beinen durch. Auch sie braucht 10 Sekunden zum Nachladen. Am PC: Taste G von links, H von rechts.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -335,10 +335,10 @@ function doBlast(){
   blast={x:VW/2,y:VH*.45,r:0,charge:.7};
 }
 
-function doFloor(){
+function doFloor(dir){dir=dir===-1?-1:1;
   if(state!=='play')return;
   if(floorCd>0){addText(VW/2,VH*.4,'Bodenklinge lädt noch '+Math.ceil(floorCd)+' s','#c9b9a0',24);return;}
-  floorCd=FLOOR_CD;floor={x:WALLX,y:G-30};shake=Math.max(shake,.2);
+  floorCd=FLOOR_CD;floor={x:dir>0?WALLX:VW+20,x0:dir>0?WALLX:VW+20,y:G-30,dir};shake=Math.max(shake,.2);
   addText(VW/2,VH*.22,'Bodenklinge','#efe6d4',44);
 }
 
@@ -408,15 +408,15 @@ function update(dt){
     if(blast.r>VW*1.1)blast=null;
   }
   if(floor){
-    const nx=floor.x+2600*RDT,A=[floor.x-60,floor.y],B=[nx+60,floor.y];
-    for(const b of enemies.slice()){if(b.type!=='drone'&&b.x>=floor.x-b.sw/2&&b.x<nx+b.sw/2){
+    const nx=floor.x+floor.dir*2600*RDT,lo=Math.min(floor.x,nx),hi=Math.max(floor.x,nx);
+    for(const b of enemies.slice()){if(b.type!=='drone'&&b.x>=lo-b.sw/2&&b.x<hi+b.sw/2){
       const r=cut(b,[b.x-400,floor.y],[b.x+400,floor.y],90);
       if(r){enemies.splice(enemies.indexOf(b),1);score+=PTS[b.type];
         const top=r[0].y<r[1].y?r[0]:r[1],bot=top===r[0]?r[1]:r[0];
         top.vx=R(-60,60);top.vy=-R(120,220);top.va=R(-2.5,2.5);bot.vx=0;bot.vy=0;bot.va=0;
         if(b.type==='mech')r.forEach(p=>{p.big=true;p.life=5;});
         addPieces(r);sparks([b.x-b.sw/2,floor.y],[b.x+b.sw/2,floor.y],8,'#f6e2b0');}}}
-    floor.x=nx;if(floor.x>VW+80)floor=null;
+    floor.x=nx;if(floor.x>VW+80||floor.x<WALLX-20)floor=null;
   }
   const robots=enemies.filter(e=>e.type==='robot');
   for(let i=pieces.length-1;i>=0;i--){
@@ -460,7 +460,7 @@ function draw(){
   for(const b of enemies)if(b.type==='mech')drawBody(b,1);
   for(const b of enemies)if(b.type!=='mech')drawBody(b,1);
   for(const p of pieces)drawBody(p,Math.min(1,p.life));
-  if(floor){ctx.lineCap='round';ctx.strokeStyle='rgba(232,180,74,.55)';ctx.lineWidth=10;ctx.beginPath();ctx.moveTo(WALLX,floor.y);ctx.lineTo(floor.x,floor.y);ctx.stroke();
+  if(floor){ctx.lineCap='round';ctx.strokeStyle='rgba(232,180,74,.55)';ctx.lineWidth=10;ctx.beginPath();ctx.moveTo(floor.x0,floor.y);ctx.lineTo(floor.x,floor.y);ctx.stroke();
     ctx.strokeStyle='#fff6de';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#fffaf0';ctx.beginPath();ctx.arc(floor.x,floor.y,7,0,7);ctx.fill();}
   if(blast&&blast.charge>0){const k=1-blast.charge/.7;
     ctx.fillStyle='rgba(17,21,30,'+.35*k+')';ctx.fillRect(0,-offY/scale,VW,VH+2*offY/scale);
@@ -542,13 +542,16 @@ function onHand(res){
   const thumbStraight=straight([1,2,3,4])&&d2(lm[0],lm[4])>d2(lm[0],lm[3])*1.04;
   // Bodenklinge: Messerhand halten und dann schnell zur Seite wischen (waagrecht)
   track.push([now,lm[9].x,lm[9].y]);while(track.length&&now-track[0][0]>300)track.shift();
-  if(ext&&tight&&fingersStraight&&thumbStraight&&pr>.5&&!pinched)knifeSeen=now;
+  // Zeigefinger nach oben, Mittel-, Ring- und kleiner Finger eingerollt, Daumen egal
+  const idxUp=d2(lm[0],lm[8])>d2(lm[0],lm[6])*1.1&&lm[8].y<lm[6].y&&lm[6].y<lm[5].y&&Math.abs(lm[8].x-lm[5].x)<(lm[5].y-lm[8].y)*.7;
+  const restCurled=[[12,10],[16,14],[20,18]].every(([t,j])=>d2(lm[0],lm[t])<d2(lm[0],lm[j])*1.05);
+  if(idxUp&&restCurled&&pr>.4&&!pinched)knifeSeen=now;
   if(now-knifeSeen<300&&now>noKnifeUntil){
     let old=track[0];for(const t of track)if(now-t[0]>=130){old=t;}
     const dt=(now-old[0])/1000;
     if(dt>.05){const vx=(lm[9].x-old[1])/dt,vy=(lm[9].y-old[2])/dt;
-      if(Math.abs(vx)>1.1&&Math.abs(vx)>2.2*Math.abs(vy)){noKnifeUntil=now+700;doFloor();gest.textContent='Bodenklinge';return;}}
-    if(!pinched){gest.textContent='Messerhand, jetzt waagrecht wischen';return;}
+      if(Math.abs(vx)>1.1&&Math.abs(vx)>2.2*Math.abs(vy)){noKnifeUntil=now+700;doFloor(vx<0?1:-1);gest.textContent='Bodenklinge';return;}}
+    if(!pinched){gest.textContent='Zeigefinger, jetzt waagrecht wischen';return;}
   }
   if(!pinched&&pr<.32&&!curled[0]){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
   else if(pinched){if(pr>.5){relCount++;if(relCount>=3){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;if(pr<.4)strokeAdd(cur.x,cur.y);}}
@@ -584,7 +587,7 @@ function setPause(on){if(on&&state==='play'){state='pause';stroke=null;cur.down=
 document.getElementById('pauseBtn').addEventListener('click',()=>setPause(true));
 document.getElementById('resumeBtn').addEventListener('click',()=>setPause(false));
 document.getElementById('restartBtn').addEventListener('click',()=>{document.getElementById('pause').hidden=true;newGame();});
-addEventListener('keydown',e=>{if(e.code==='KeyF'){doBlast();return;}if(e.code==='KeyG'){doFloor();return;}if(e.code==='Space'||e.code==='KeyP'||e.code==='Escape'){e.preventDefault();setPause(state==='play');}});
+addEventListener('keydown',e=>{if(e.code==='KeyF'){doBlast();return;}if(e.code==='KeyG'){doFloor(1);return;}if(e.code==='KeyH'){doFloor(-1);return;}if(e.code==='Space'||e.code==='KeyP'||e.code==='Escape'){e.preventDefault();setPause(state==='play');}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)setPause(true);});
 document.getElementById('mouseBtn').addEventListener('click',()=>{goLandscape();document.getElementById('start').hidden=true;newGame();});
 document.getElementById('againBtn').addEventListener('click',()=>{document.getElementById('over').hidden=true;newGame();});
