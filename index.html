@@ -140,7 +140,11 @@ const SUN_X=-.45,           // Schattenversatz zur Seite je m Höhe (Sonne von r
       PIGEON_P=.07,         // Chance auf einen Taubenschwarm je Deko-Reihe (alle 3,2 m)
       PIGEON_DIST=35,       // m: Tauben nur bis hier zeichnen
       WIRE_Y=6.9,           // Höhe Fahrdraht (über Sprunghöhe vom oberen Gerüst)
-      WIRE_SPAN=30,         // m: Abstand der Oberleitungsmasten
+      WIRE_ATT=7.7,         // Höhe der Querdrähte an den Hauswänden
+      WIRE_SPAN=30,         // m: Abstand der Querverspannungen
+      WIRE_NEAR=1,          // m: zur Kamera hin bis hier ganz ausgeblendet ...
+      WIRE_NEAR_FADE=9,     // m: ... ab hier wird sie langsam durchsichtig (sonst laufen dicke Drähte quer durchs Bild und über die Figur)
+      WIRE_FADE=14,         // m: am hinteren Ende weich ausblenden
       WIRE_DIST=45,         // m: Oberleitung nur bis hier
       PUDDLE_DIST=50,       // m: Pfützen nur bis hier
       LITTER_DIST=30,       // m: Müll und Laub nur bis hier
@@ -677,7 +681,8 @@ function drawScene(){
     itm(sk(o),oe,undefined,7,o)}
   // Optimierung: auf welchem Hindernis eine Münze liegt, ändert sich nicht -> einmal suchen und an der Münze merken (vorher jedes Bild Münzen x Hindernisse)
   const ck=c=>{if(c.ob===undefined)c.ob=st.obs.find(o=>o.top&&Math.abs(o.x-c.x)<.1&&c.z>=o.z-.1&&c.z<=o.z+o.d&&c.y>=o.top)||null;const o=c.ob;if(!o)return c.z;
-    const L=OT[o.t]?.chunk??(o.t==='scaf'?2.4:0);if(!L)return sk(o)-.001;const a=o.z+Math.max(0,Math.floor((c.z-o.z)/L))*L,b=a+L;return(a<.1&&b>.1?.2:Math.max(a,CL))-.003};
+    const L=OT[o.t]?.chunk??(o.t==='scaf'?2.4:0);if(!L)return sk(o)-.001;const a=o.z+Math.max(0,Math.floor((c.z-o.z)/L))*L,b=a+L;
+    return(a<.1&&b>.1?.2:Math.max(a,CL))-(o.t==='scaf'&&c.y<SCAF_TOP2?.00075:.003)}; // Gerüst: Münze der unteren Ebene nach Ebene 1, aber vor Ebene 2 malen
   // Münzen unter/über einem Büroboden ausblenden, wenn man auf der anderen Seite des Bodens ist
   const offs=st.obs.filter(o=>o.t==='office'),pY=st.p.y,hidC=c=>offs.some(o=>c.z>=o.z&&c.z<=o.z+o.d&&(c.y<2.2?pY>=1.9:pY<1.9&&o.z<0&&o.z+o.d>0));
   for(const c of st.coinsL)if(c.z<FAR_N&&!hidC(c))itm(ck(c),undefined,undefined,8,c);
@@ -715,7 +720,7 @@ function drawItem(r){const o=r.o;switch(r.k){
   case 10:drawPlayer();break;
   case 11:drawPigeon(o);break;
   case 12:drawWire(r.a,r.b);break;
-  case 13:drawMast(r.a);break}}
+  case 13:drawSpan(r.a,r.b);break}}
 // ===== Grafik+ =====
 function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
 // Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
@@ -774,22 +779,36 @@ function drawPigeon(q){const x=q.x,y=q.y,z=q.z;
   if(q.f){const a=Math.sin(q.ph)*.17;for(const s of[-1,1])quad(P(x+s*.04,y+.07,z+.02),P(x+s*.04,y+.07,z+.17),P(x+s*.26,y+.07+a,z+.13),P(x+s*.26,y+.07+a,z+.04),'#6c7079')}
   const pk=q.f?0:Math.max(0,Math.sin(st.t*5+q.sd))*.04; // Picken
   box(x,y,z,.11,.09,.2,'#8d929b');box(x,y+.06-pk,z-.05+pk*.5,.07,.07,.07,'#5b6371');if(!q.f)box(x,y+.02,z+.18,.06,.03,.08,'#5b6371')}
-// Oberleitung: Masten an der Hauswand-Seite alle WIRE_SPAN m mit Querträger, Fahrdraht + durchhängendes Tragseil je Gleis.
-// Als Einträge in der Zeichenliste (5-m-Stücke), damit Züge/Häuser davor richtig verdecken. Nicht in Büro-Abschnitten.
+// Oberleitung wie bei der Straßenbahn: Querdrähte zwischen den Hauswänden (Wandrosette; ist das Haus zu niedrig: Dachständer),
+// daran hängt je Gleis der Fahrdraht. Vor und hinter dem Büroviertel endet sie an einem Abspannmast-Joch.
+// Einträge in der Zeichenliste (2,5-m-Stücke), damit Züge/Häuser davor richtig verdecken.
 let WOF=null;
-const inOffice=z=>{for(const o of WOF)if(z>o.z-4&&z<o.z+o.d+4)return true;return false};
+const inOffice=(z,pad)=>{for(const o of WOF)if(z>o.z-4-pad&&z<o.z+o.d+4+pad)return true;return false};
+const wFade=z=>Math.max(0,Math.min(1,(WIRE_DIST*DX-z)/WIRE_FADE,(z-WIRE_NEAR)/(WIRE_NEAR_FADE-WIRE_NEAR)));
 function wireItems(offs){WOF=offs;const far=WIRE_DIST*DX,dd=st.dist;
-  for(let m=Math.ceil((dd+CL)/5)*5;m-dd<far;m+=5){const a=Math.max(CL,m-dd),b=Math.min(m+5-dd,far);if(b<=a||inOffice(a))continue;itm(a,b,undefined,12,null,a,b)}
-  for(let m=Math.ceil((dd+CL)/WIRE_SPAN)*WIRE_SPAN;m-dd<far;m+=WIRE_SPAN){const z=m-dd;if(z<CL||inOffice(z))continue;
-    if(st.obs.some(o=>Math.abs(o.x)>1.6&&(o.t==='annex'||o.t==='canopy'||o.t==='scaf'||o.t==='balc')&&z>o.z-.6&&z<o.z+o.d+.6))continue; // Mast würde durchs Dach/Gerüst gehen
-    itm(z,z+.12,undefined,13,null,z)}}
-function catY(z){const w=(z+st.dist)/WIRE_SPAN,f=w-Math.floor(w);return WIRE_Y+.5-1.6*f*(1-f)}
-function drawWire(a,b){ctx.globalAlpha=1-FOGK;ctx.lineCap='butt';ctx.lineWidth=Math.max(1.2,U*.018*D/(Math.max(a,0)+D));ctx.strokeStyle='#2a2e33';ctx.beginPath();
-  for(const l of[-1,0,1]){const ya=catY(a),yb=catY(b);let p=P(l,WIRE_Y,a);ctx.moveTo(p[0],p[1]);p=P(l,WIRE_Y,b);ctx.lineTo(p[0],p[1]);
-    p=P(l,ya,a);ctx.moveTo(p[0],p[1]);p=P(l,yb,b);ctx.lineTo(p[0],p[1]);p=P(l,WIRE_Y,a);ctx.moveTo(p[0],p[1]);p=P(l,ya,a);ctx.lineTo(p[0],p[1])} // Hänger
-  ctx.stroke();ctx.globalAlpha=1}
-function drawMast(z){const c='#4a5057',top=WIRE_Y+.55;for(const s of[-1,1])box(s*2.55,.25,z,.12,top-.25,.12,c);
-  box(0,top-.12,z,5.2,.12,.1,c);for(const l of[-1,0,1])box(l,WIRE_Y-.02,z,.04,top-WIRE_Y-.1,.04,c)}
+  for(let m=Math.floor((dd+WIRE_NEAR)/2.5)*2.5;m-dd<far;m+=2.5){let a=Math.max(WIRE_NEAR,m-dd),b=Math.min(m+2.5-dd,far);
+    for(const o of offs){const x0=o.z-4,x1=o.z+o.d+4;if(b<=x0||a>=x1)continue;if(a<x0)b=x0;else if(b>x1)a=x1;else b=a} // am Büroviertel abschneiden
+    if(b-a>.01)itm(a,99,undefined,12,null,a,b)}
+  for(let m=Math.ceil((dd+WIRE_NEAR)/WIRE_SPAN)*WIRE_SPAN;m-dd<far;m+=WIRE_SPAN){const z=m-dd;if(!inOffice(z,8))itm(z,99,undefined,13,null,z,0)}
+  for(const o of offs)for(const[z,k]of[[o.z-4,1],[o.z+o.d+4,2]])if(z>WIRE_NEAR&&z<far)itm(z,99,undefined,13,null,z,k)}
+function drawWire(a,b){const fa=wFade(a);if(fa<=0)return;ctx.globalAlpha=fa;ctx.lineCap='butt';ctx.lineWidth=Math.max(1.2,U*.018*D/(Math.max(a,-3)+D));ctx.strokeStyle='#2a2e33';ctx.beginPath();
+  for(const l of[-1,0,1]){let p=P(l,WIRE_Y,a);ctx.moveTo(p[0],p[1]);p=P(l,WIRE_Y,b);ctx.lineTo(p[0],p[1])}ctx.stroke();ctx.globalAlpha=1}
+function bldAt(s,z){for(const b of st.bld)if(Math.sign(b.x)===s&&z>=b.z&&z<b.z+b.d)return b;return null}
+// Querverspannung (end=0) oder Abspannmast-Joch: end=1 vor dem Büroviertel, end=2 dahinter (Abspannseil zeigt vom Viertel weg)
+function drawSpan(z,end){const fa=wFade(z);if(fa<=0)return;ctx.globalAlpha=fa;const c='#3c4148',att=[0,0],dz=end===2?1.6:-1.6;
+  for(const s of[-1,1]){let xw;
+    if(end){xw=s*2.55;box(xw,.25,z,.16,WIRE_ATT+.2,.16,c);box(xw,.25,z+dz,.14,.1,.14,c)} // Mast + Anker
+    else{const b=bldAt(s,z);xw=b?(s<0?b.x+b.w/2:b.x-b.w/2):s*2.6;
+      if(b&&b.h>=WIRE_ATT+.3)box(xw-s*.04,WIRE_ATT-.1,z-.09,.08,.2,.18,c); // Wandrosette
+      else{const h=b?b.h:.25,px=xw+s*.25;box(px,h,z-.05,.09,WIRE_ATT-h+.15,.09,c);box(xw+s*.12,WIRE_ATT,z-.04,.26,.05,.06,c)}} // Dachständer
+    att[s<0?0:1]=xw}
+  const xl=att[0],xr=att[1],mid=(xl+xr)/2,hw=(xr-xl)/2,sag=end?0:.3,cy=x=>WIRE_ATT-sag*(1-((x-mid)/hw)**2);
+  ctx.strokeStyle='#2a2e33';ctx.lineCap='butt';ctx.lineWidth=Math.max(1.2,U*.016*D/(Math.max(z,-3)+D));ctx.beginPath();
+  let f=1;for(const x of[xl,-1.8,-1,-.5,0,.5,1,1.8,xr]){const p=P(x,cy(x),z);if(f){ctx.moveTo(p[0],p[1]);f=0}else ctx.lineTo(p[0],p[1])}
+  for(const l of[-1,0,1]){let p=P(l,cy(l),z);ctx.moveTo(p[0],p[1]);p=P(l,WIRE_Y,z);ctx.lineTo(p[0],p[1])}ctx.stroke(); // Hänger zum Fahrdraht
+  if(end){for(const s of[-1,1]){const p=P(s*2.55,WIRE_ATT+.1,z),q=P(s*2.55,.35,z+dz);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke()} // Abspannseil schräg in den Boden
+    for(const l of[-1,0,1])box(l,WIRE_Y-.06,z-.06,.07,.16,.12,'#d9d3c2')} // Isolatoren
+  ctx.globalAlpha=1}
 // Graffiti: Blockbuchstaben mit dunklem Umriss und Glanzstreifen auf einer Wand bei x = xs (Fläche zur Kamera)
 const GFC=['#e8463a','#3aa0e8','#f2c230','#8fd14f','#c45ad6','#f28a30'],GOUT='#17171d';
 function graf(xs,y0,z0,len,h,seed,zmin,zmax){const n=3+(hsh(seed)*3|0),lw=len/n,i1=hsh(seed*3.1)*6|0,c1=GFC[i1],c2=GFC[(i1+1+(hsh(seed*5.7)*5|0))%6];
@@ -833,7 +852,9 @@ function drawBld(b){
     bflush(false);corn();return}
   const rows=Math.floor((b.h-1.3)/.95),fc=Math.floor((b.w-.2)/.8);
   // det: Grafik+-Details in der Nähe (Rahmen, Lichtschein, Vorhänge, Blumenkästen, Regenrinne, Leuchtreklame, Graffiti)
-  const det=HQ&&!LOD&&b.z<BLD_DET*DX&&b.kind!=='bau',sg=b.x<0?1:-1,fr=det?shade(b.c,.42):'',LIT=HQ?LIT_HQ:'#d9c48e',gw=det&&b.s%5===3&&b.d>2.4;
+  const det=HQ&&!LOD&&b.z<BLD_DET*DX&&b.kind!=='bau',sg=b.x<0?1:-1,fr=det?shade(b.c,.42):'',LIT=HQ?LIT_HQ:'#d9c48e';
+  if(b.cv===undefined&&b.z<60)b.cv=st.obs.some(o=>Math.sign(o.x)===-sg&&Math.abs(o.x)>1.6&&(o.t==='canopy'||o.t==='annex'||o.t==='scaf'||o.t==='balc')&&o.z<b.z+b.d+.5&&o.z+o.d>b.z-.5); // einmal pro Haus prüfen
+  const gw=det&&!b.cv&&b.s%5===3&&b.d>2.4;
   {wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4&&!gw)wq(xs+sg*.005,.3,b.z+.4,.6,b.d-.8,'#3d4a55');
     if(gw&&!cut)graf(xs+sg*.006,.12,b.z+.3,Math.min(b.d-.6,3.6),.78,b.s*7.3,z,b.z+b.d);
     BT={};if(det){BT[HALO]=[];BT[fr]=[]}const sill=shade(b.c,.25),cols=Math.floor((b.d-.3)/1.0);
@@ -847,7 +868,7 @@ function drawBld(b){
   corn();
   if(b.kind==='bau'){const xn=xs+(b.x<0?.02:-.02);ctx.globalAlpha*=.62;wq(xn,1.0,z,b.h-1.0,d,'#3f6e63');ctx.globalAlpha/=.62;
     for(let yy=1.6;yy<b.h;yy+=1.2)wq(xn+(b.x<0?.002:-.002),yy,z,.04,d,'#2c4f46');if(!cut)fq(x0,b.h-.4,b.z-.02,b.w,.4,'#c9a227')}
-  if(!cut&&b.d>1.4){if(b.s%3===1)box(xs+(b.x<0?.25:-.25),1.95,b.z+.3,.5,.07,b.d-.6,['#7a2f2f','#2f4a5e','#4b5d3a'][b.s%3])}
+  if(!cut&&b.d>1.4){if(b.s%3===1&&!b.cv)box(xs+(b.x<0?.25:-.25),1.95,b.z+.3,.5,.07,b.d-.6,['#7a2f2f','#2f4a5e','#4b5d3a'][b.s%3])}
   BT={};if(det){BT[HALO]=[];BT[fr]=[]}
   for(let r=0;r<rows;r++){
     const y=1.3+r*.95;
@@ -857,7 +878,7 @@ function drawBld(b){
   }
   bflush(false);
   if(det){wq(xs+sg*.03,b.h-.17,z,.07,d,'#4b5157');if(!cut)wq(xs+sg*.04,.05,b.z+b.d-.32,b.h-.2,.08,'#596068'); // Regenrinne + Fallrohr
-    if(!gw&&b.s%4===1&&b.d>2.2&&b.z+.5>=z){const nz=b.z+.5,nl=Math.min(b.d-1,2.6),ni=b.s%NEON.length,xn=xs+sg*.012; // Leuchtreklame überm Laden
+    if(!gw&&!b.cv&&b.s%4===1&&b.d>2.2&&b.z+.5>=z){const nz=b.z+.5,nl=Math.min(b.d-1,2.6),ni=b.s%NEON.length,xn=xs+sg*.012; // Leuchtreklame überm Laden
       aq(P(xn,.94,nz-.14),P(xn,1.32,nz-.14),P(xn,1.32,nz+nl+.14),P(xn,.94,nz+nl+.14),NEON[ni][1]);wq(xn+sg*.002,1.0,nz,.26,nl,'#1d2228');
       for(let lz=nz+.12,k=0;lz<nz+nl-.15;lz+=.26,k++)if((k*5+b.s)%7)wq(xn+sg*.004,1.05,lz,.16,.17,NEON[ni][0])}}
   if(b.kind==='balk'){const xb=xs,sg=b.x<0?1:-1;for(let yy=2.95;yy<b.h-1;yy+=1.9)for(let bz=b.z+.6;bz<b.z+b.d-1;bz+=2.2){if(bz<z)continue;
