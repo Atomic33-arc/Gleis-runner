@@ -135,7 +135,18 @@ const SUN_X=-.45,           // Schattenversatz zur Seite je m Höhe (Sonne von r
       HQ_DETAIL=1.4,        // Faktor auf die Detail-Sichtweiten (Fenster, Efeu, Kanten, Dunst)
       GRAVEL_TIES=20,       // Schwellen mit Schotter vor der Kamera
       SPEED_LINES_FROM=.5,  // Tempostriche ab diesem Anteil zwischen Start- und Höchsttempo
-      DUST_N=8;             // Staubwolken beim Landen
+      DUST_N=8,             // Staubwolken beim Landen
+      BLD_DET=26,           // m: bis hier Häuser-Details (Fensterrahmen, Vorhänge, Blumenkästen, Regenrinne, Leuchtreklame, Graffiti)
+      PIGEON_P=.07,         // Chance auf einen Taubenschwarm je Deko-Reihe (alle 3,2 m)
+      PIGEON_DIST=35,       // m: Tauben nur bis hier zeichnen
+      WIRE_Y=6.9,           // Höhe Fahrdraht (über Sprunghöhe vom oberen Gerüst)
+      WIRE_SPAN=30,         // m: Abstand der Oberleitungsmasten
+      WIRE_DIST=45,         // m: Oberleitung nur bis hier
+      PUDDLE_DIST=50,       // m: Pfützen nur bis hier
+      LITTER_DIST=30,       // m: Müll und Laub nur bis hier
+      LAMP_LIGHT_DIST=40,   // m: Lichtkegel der Laternen nur bis hier
+      SHADOW_SOFT='rgba(18,22,32,.13)',SHADOW_IN='rgba(18,22,32,.29)', // weicher Schatten: Rand + Kern (zusammen wie vorher)
+      HALO='rgba(255,196,110,.22)',LIT_HQ='#f0d38c';                   // Lichtschein um beleuchtete Fenster
 const SHW={train:.92,crate:.8,cart:.8,low:.9,high:.9}; // Schattenbreite je Hindernistyp
 // Spielfigur: Bewegung (Winkel in rad, Wege in m)
 const RUN_LEAN=.16,         // Vorlage des Oberkörpers beim Rennen
@@ -261,11 +272,12 @@ try{best=+localStorage.getItem('gr-best')||0}catch(e){}
 
 // ===== Spielzustand =====
 function reset(){
-  st={dist:0,speed:START_SPEED,coins:0,obs:[],coinsL:[],bld:[],deco:[],sp:[],blk:[],side:[26,40],nextRow:30,busy:[0,0,0],
+  st={dist:0,speed:START_SPEED,coins:0,obs:[],coinsL:[],bld:[],deco:[],sp:[],pg:[],blk:[],side:[26,40],nextRow:30,busy:[0,0,0],
       p:{lane:0,x:0,y:0,vy:0,roll:0,stun:0,hit:null},t:0,pf:[],flash:0,shake:0,pen:0,late:null,shown:''};
   st.bEnd=[-4,-4];for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
   for(let z=-2;z<FAR;z+=3.2)addDeco(z);
 }
+const NEON=[['#ff4f6d','rgba(255,79,109,.3)'],['#38d6ff','rgba(56,214,255,.3)'],['#ffd84a','rgba(255,216,74,.3)'],['#7dff8a','rgba(125,255,138,.3)']];
 const BC=['#8a4b3a','#a39e93','#6f6a62','#b9a58a','#5d6670','#7b5a48','#94533f','#c2b8a3'];
 const IVC=['#2a4d26','#2f5a2a','#3d6e33','#4f8540','#5d9449'];
 function rnd(seed){let a=seed*9301+49297;return()=>{a=(a*1103515245+12345)%2147483648;return a/2147483648}}
@@ -285,6 +297,7 @@ const blocked=(s,z)=>st.blk.some(b=>b.s===s&&z>b.a-1&&z<b.b+1);
 const PROP={tree:{d:.6,hd:.55,solid:1},bench:{d:1,top:.82},bin:{d:.3,top:.78}};
 function sideProp(k,s,z){const p=PROP[k],x=s*SIDE_X;st.deco.push({k,s,x,z,d:p.d});st.obs.push(p.solid?{t:'dec',solid:1,x,z,d:p.hd}:{t:'dec',x,z,d:p.d,top:p.top})}
 function addDeco(z){
+  if(HQ&&Math.random()<PIGEON_P)flock(z+Math.random()*3);
   for(const s of[-1,1]){const r=Math.random(),zz=z+Math.random()*1.5;
     if(Math.random()<.35&&!st.obs.some(o=>o.t==='office'&&z>o.z-4&&z<o.z+o.d+2))st.deco.push({k:'ivy',s,x:s*1.95,z:z+Math.random()*3,d:1,seed:Math.random()*1e4|0,reach:.3+Math.random()*1.3});
     if(r<.3){if(!blocked(s,zz))st.deco.push({k:'lamp',s,x:s*2.56,z:zz,d:.2})}
@@ -455,12 +468,12 @@ $('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>
 const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
 // Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
 // Welt um m zurückschieben (Figur bleibt vor dem Hindernis stehen)
-function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco])for(const o of a)o.z+=m;st.dist-=m;st.busy=st.busy.map(b=>b+m);st.nextRow+=m;st.bEnd=st.bEnd.map(v=>v+m);st.side=st.side.map(v=>v+m);for(const b of st.blk){b.a+=m;b.b+=m}st.go=0}
+function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco,st.pg])for(const o of a)o.z+=m;st.dist-=m;st.busy=st.busy.map(b=>b+m);st.nextRow+=m;st.bEnd=st.bEnd.map(v=>v+m);st.side=st.side.map(v=>v+m);for(const b of st.blk){b.a+=m;b.b+=m}st.go=0}
 function devCollide(o,p,switching,blocked,mv){if(st.god)return blocked;
   if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
 // FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
 // Anzeige: FPS · Rechenzeit Schnitt/Spitze (letzte 0,5 s) · Qualitätsstufe · GPU/CPU (+ = Grafik+)
-function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · S${LOD} · ${GLM?'GPU':'CPU'}${HQ?'+':''}`;wmx=0}
+function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · S${QL} · ${GLM?'GPU':'CPU'}${HQ?'+':''}`;wmx=0}
 
 // ===== Steuerung =====
 function input(a){
@@ -518,13 +531,13 @@ function crash(){
 function update(dt){
   const p=st.p;st.go=st.dev?devGo(dt):1;
   if(!st.dev)st.speed=Math.min(MAX_SPEED,START_SPEED+st.dist*SPEED_GAIN);
-  if(!st.pf)st.pf=[];
+  if(!st.pf)st.pf=[];if(!st.pg)st.pg=[];
   const slow=1-STUMBLE_SLOW*Math.max(0,Math.min(1,((p.stun||0)-STUMBLE_TIME+STUMBLE_SLOW_TIME)/STUMBLE_SLOW_TIME));
   const mv=st.speed*dt*st.go*slow;st.ph=(st.ph||0)+dt*st.speed*.85*st.go*slow;
   st.dist+=mv;st.t+=dt;
   p.x+=(LX(p.lane)-p.x)*Math.min(1,dt*LANE_LERP);animPlayer(p,dt);
   p.roll=Math.max(0,p.roll-dt);
-  for(const a of[st.obs,st.coinsL,st.bld,st.deco])for(const o of a)o.z-=mv;
+  for(const a of[st.obs,st.coinsL,st.bld,st.deco,st.pg])for(const o of a)o.z-=mv;pigeons(dt);
   const py=p.y;p.vy-=(p.stm?STEAM_GRAVITY:GRAVITY)*dt;p.y+=p.vy*dt;
   const gr=groundAt(p.x,py);
   const rh=rampAt(p.x);
@@ -639,43 +652,70 @@ function drawScene(){
   strip(-1.75,1.75,0,'#5e554c');
   const off=st?st.dist%1.3:0;
   for(let z=-off-1;z<FAR;z+=1.3){for(const l of[-1,0,1])quad(P(l-.42,0,z),P(l+.42,0,z),P(l+.42,0,z+.28),P(l-.42,0,z+.28),'#3e352e')}
-  if(HQ&&!LOD&&st)gravel(off);
+  if(HQ&&!LOD&&st){gravel(off);litter()}
+  if(FX&&st)puddles();
   ctx.globalAlpha=1;ctx.strokeStyle='#c9ced4';
   ctx.lineWidth=Math.max(1.5,U*.025);ctx.lineJoin='round';for(const l of[-1,0,1])for(const r of[-.28,.28]){ctx.beginPath();for(let i=2;i<ZS.length;i++){const a=P(l+r,0,ZS[i]);i===2?ctx.moveTo(a[0],a[1]):ctx.lineTo(a[0],a[1])}ctx.stroke()}
-  roofSea();farCity();
+  roofSea();farCity();if(HQ)haze();
   if(!st)return;
   if(HQ&&LOD<2)hqShadows();
-  const items=[];
+  itn=0;
   const sk=o=>{const e=o.z+o.d;return o.z<.1&&e>.1?.2:Math.max(o.z,CL)};
-  for(const b of st.bld)items.push({fz:Math.max(b.z,CL),z:b.z+b.d+.01,e:b.z+b.d,f:()=>drawBld(b)});
-  for(const o of st.deco)if(o.z<FAR_N+5)items.push({z:Math.max(o.z,CL),e:o.z+o.d,f:()=>drawDeco(o)});
+  for(const b of st.bld)itm(b.z+b.d+.01,b.z+b.d,Math.max(b.z,CL),0,b);
+  for(const o of st.deco)if(o.z<FAR_N+5)itm(Math.max(o.z,CL),o.z+o.d,undefined,1,o);
   for(const o of st.obs){
     const oe=o.z+o.d;if(o.t==='dec'||o.nd)continue;
-    if(o.t==='office'){const pl=st.p,inside=o.z<2;items.push({z:oe+.02,e:oe,f:()=>drawOffice(o,'in',pl.y<1.9&&Math.abs(pl.x)<3.3&&o.z<.35)});if(!inside)items.push({z:o.z,e:oe,f:()=>drawOffice(o,'tower')});continue}
+    if(o.t==='office'){const pl=st.p;itm(oe+.02,oe,undefined,2,o,0,0,pl.y<1.9&&Math.abs(pl.x)<3.3&&o.z<.35);if(!(o.z<2))itm(o.z,oe,undefined,3,o);continue}
     const T=OT[o.t];
     if(T&&T.chunk){const pl=st.p;for(let a=o.z;a<oe-.01;a+=T.chunk){const b=Math.min(a+T.chunk,oe),under=T.under&&Math.abs(o.x-pl.x)<.6&&pl.y<T.under&&a<.35&&b>CL;
-      items.push({z:under?.04:(a<.1&&b>.1?.2:Math.max(a,CL)),e:b,f:()=>{if(under)ctx.globalAlpha*=.35;drawObs(o,{a,b})}})}continue}
+      itm(under?.04:(a<.1&&b>.1?.2:Math.max(a,CL)),b,undefined,4,o,a,b,under)}continue}
     if(o.t==='scaf'){const pl=st.p,n=Math.round(o.d/1.2);
-      for(let i=0;i<=n;i++){const pz=o.z+i*1.2;items.push({z:Math.max(pz-.04,CL),e:pz+.1,f:()=>drawObs(o,{k:'bay',i,n})})}
-      for(const[lv,lim]of[[1,2.0],[2,3.4]])for(let a=o.z;a<oe-.01;a+=2.4){const b=Math.min(a+2.4,oe),under=(Math.abs(o.x-pl.x)<.6||Math.abs(o.x)<1.5&&Math.sign(pl.x)===Math.sign(o.x)&&Math.abs(pl.x)>1.6)&&pl.y<lim&&a<.35&&b>CL;
-        items.push({z:under?.05-lv*.001:(a<.1&&b>.1?.2:Math.max(a,CL))-.0005*lv,e:b,f:()=>{if(under)ctx.globalAlpha*=.35;drawObs(o,{k:lv,a,b})}})}
+      for(let i=0;i<=n;i++){const pz=o.z+i*1.2;itm(Math.max(pz-.04,CL),pz+.1,undefined,5,o,i,n)}
+      for(let lv=1;lv<=2;lv++){const lim=lv===1?2.0:3.4;for(let a=o.z;a<oe-.01;a+=2.4){const b=Math.min(a+2.4,oe),under=(Math.abs(o.x-pl.x)<.6||Math.abs(o.x)<1.5&&Math.sign(pl.x)===Math.sign(o.x)&&Math.abs(pl.x)>1.6)&&pl.y<lim&&a<.35&&b>CL;
+        itm(under?.05-lv*.001:(a<.1&&b>.1?.2:Math.max(a,CL))-.0005*lv,b,undefined,6,o,a,b,under,lv)}}
       continue}
-    items.push({z:sk(o),e:oe,f:()=>drawObs(o)})}
-  const ck=c=>{const o=st.obs.find(o=>o.top&&Math.abs(o.x-c.x)<.1&&c.z>=o.z-.1&&c.z<=o.z+o.d&&c.y>=o.top);if(!o)return c.z;
+    itm(sk(o),oe,undefined,7,o)}
+  // Optimierung: auf welchem Hindernis eine Münze liegt, ändert sich nicht -> einmal suchen und an der Münze merken (vorher jedes Bild Münzen x Hindernisse)
+  const ck=c=>{if(c.ob===undefined)c.ob=st.obs.find(o=>o.top&&Math.abs(o.x-c.x)<.1&&c.z>=o.z-.1&&c.z<=o.z+o.d&&c.y>=o.top)||null;const o=c.ob;if(!o)return c.z;
     const L=OT[o.t]?.chunk??(o.t==='scaf'?2.4:0);if(!L)return sk(o)-.001;const a=o.z+Math.max(0,Math.floor((c.z-o.z)/L))*L,b=a+L;return(a<.1&&b>.1?.2:Math.max(a,CL))-.003};
   // Münzen unter/über einem Büroboden ausblenden, wenn man auf der anderen Seite des Bodens ist
   const offs=st.obs.filter(o=>o.t==='office'),pY=st.p.y,hidC=c=>offs.some(o=>c.z>=o.z&&c.z<=o.z+o.d&&(c.y<2.2?pY>=1.9:pY<1.9&&o.z<0&&o.z+o.d>0));
-  for(const c of st.coinsL)if(c.z<FAR_N&&!hidC(c))items.push({z:ck(c),f:()=>{const k=c.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+c.z));box(c.x,c.y,c.z,Math.max(.06,s),.32*k,.08*k,c.big?'#ffd84a':'#ffc21a')}});
-  for(const q of st.pf||[])if(q.z>CL)items.push({z:q.z,f:()=>{const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,q.life*.9)*Math.min(1,Math.max(0,(q.z+.3)/1.4));if(ctx.globalAlpha<.02)return;blob(q.x,q.y,q.z,q.r*(q.m>1?1.8-q.life*.5:1),q.c||'#f4f7f8');ctx.globalAlpha=ga}});
-  items.push({z:.1,f:drawPlayer});
-  items.sort((a,b)=>b.z-a.z);
-  for(const it of items){if((it.e??it.z)<CL)continue;ctx.globalAlpha=1;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));it.f()}
+  for(const c of st.coinsL)if(c.z<FAR_N&&!hidC(c))itm(ck(c),undefined,undefined,8,c);
+  for(const q of st.pf||[])if(q.z>CL)itm(q.z,undefined,undefined,9,q);
+  itm(.1,undefined,undefined,10,null);
+  if(FX)for(const q of st.pg)if(q.z>CL&&q.z<PIGEON_DIST*DX)itm(q.z,undefined,undefined,11,q);
+  if(HQ&&!LOD)wireItems(offs);
+  ITS.length=itn;ITS.sort(byZ);
+  for(let i=0;i<itn;i++){const it=ITS[i];if((it.e??it.z)<CL)continue;ctx.globalAlpha=1;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it)}
   FOGK=0;ctx.globalAlpha=1;
   ctx.lineCap='butt';
   for(const q of st.sp){if(q.z<CL)continue;const a=P(q.x,q.y,q.z),b=P(q.x-q.vx*.04,q.y-q.vy*.04,q.z-q.vz*.04);ctx.strokeStyle=`rgba(255,${190+(q.life*120|0)},80,${Math.min(1,q.life*4)})`;ctx.lineWidth=Math.max(1.5,U*.02*D/(q.z+D));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
   if(HQ&&!LOD&&running&&!paused)speedLines();
   if(st.flash>0){ctx.fillStyle=`rgba(255,255,255,${st.flash*1.6})`;ctx.fillRect(0,0,W,H)}
 }
+// ===== Zeichenliste =====
+// Optimierung: Einträge kommen aus einem Pool und werden jedes Bild wiederverwendet. Vorher entstanden pro Bild
+// hunderte neue Objekte und Funktionen (je Haus, Münze, Partikel) -> Müll für die Speicherbereinigung -> Ruckel-Spitzen.
+// k = Art (siehe drawItem), o = Objekt, a/b/u/v = Zusatzwerte je Art
+const ITP=[],ITS=[],byZ=(a,b)=>b.z-a.z;let itn=0;
+function itm(z,e,fz,k,o,a,b,u,v){let r=ITP[itn];if(!r)r=ITP[itn]={z:0,e:0,fz:0,k:0,o:null,a:0,b:0,u:0,v:0};
+  r.z=z;r.e=e;r.fz=fz;r.k=k;r.o=o;r.a=a;r.b=b;r.u=u;r.v=v;ITS[itn++]=r}
+const PA={a:0,b:0,k:undefined,i:0,n:0}; // ein Teil-Objekt für drawObs, wird wiederverwendet
+function drawItem(r){const o=r.o;switch(r.k){
+  case 0:drawBld(o);break;
+  case 1:drawDeco(o);break;
+  case 2:drawOffice(o,'in',r.u);break;
+  case 3:drawOffice(o,'tower');break;
+  case 4:if(r.u)ctx.globalAlpha*=.35;PA.k=undefined;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;          // Stück eines langen Objekts
+  case 5:PA.k='bay';PA.i=r.a;PA.n=r.b;PA.a=PA.b=undefined;drawObs(o,PA);break;                      // Gerüst: Stützen
+  case 6:if(r.u)ctx.globalAlpha*=.35;PA.k=r.v;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;                 // Gerüst: Ebene
+  case 7:drawObs(o);break;
+  case 8:{const k=o.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+o.z));box(o.x,o.y,o.z,Math.max(.06,s),.32*k,.08*k,o.big?'#ffd84a':'#ffc21a');break} // Münze
+  case 9:{const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,o.life*.9)*Math.min(1,Math.max(0,(o.z+.3)/1.4));if(ctx.globalAlpha>=.02)blob(o.x,o.y,o.z,o.r*(o.m>1?1.8-o.life*.5:1),o.c||'#f4f7f8');ctx.globalAlpha=ga;break} // Dampf/Staub
+  case 10:drawPlayer();break;
+  case 11:drawPigeon(o);break;
+  case 12:drawWire(r.a,r.b);break;
+  case 13:drawMast(r.a);break}}
 // ===== Grafik+ =====
 function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
 // Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
@@ -685,16 +725,84 @@ function gravel(off){const b0=Math.round((st.dist-off)/1.3);ctx.globalAlpha=1;ct
 // Schatten: Häuser rechts werfen ein Band auf den Gehweg, Hindernisse einen schrägen Schatten auf den Boden. Ein Zeichenaufruf
 function hqShadows(){const far=SHADOW_DIST*DX;ctx.globalAlpha=1;
   strip(-1.75,-1.58,.002,'rgba(0,0,0,.16)');strip(1.58,1.75,.002,'rgba(0,0,0,.16)');strip(-2.6,-2.45,.252,'rgba(0,0,0,.14)'); // dunkle Kanten an Bahnsteig und Hauswand
-  ctx.fillStyle=SHADOW_COL;ctx.beginPath();
+  // weich: erst ein etwas längerer, heller Rand, dann der Kern (S3: nur ein harter Schatten wie früher)
+  const soft=!LOD;for(let pass=soft?0:1;pass<2;pass++){const g=pass?1:1.2,wx=pass?0:.035;
+  ctx.fillStyle=pass?(soft?SHADOW_IN:SHADOW_COL):SHADOW_SOFT;ctx.beginPath();
   for(const b of st.bld){if(b.x<0)continue;const z0=Math.max(b.z,CL),z1=b.z+b.d;if(z1<=z0||z0>far)continue;
-    const xs=b.x-b.w/2,l=Math.min(b.h*-SUN_X,.85),sz=Math.max(-.6,b.h*SUN_Z);
+    const xs=b.x-b.w/2,l=Math.min(b.h*-SUN_X,.85)*g,sz=Math.max(-.6,b.h*SUN_Z)*g;
     poly([P(xs,.252,z0),P(xs,.252,z1),P(xs-l,.252,z1+sz),P(xs-l,.252,Math.max(CL,z0+sz))])}
   for(const o of st.obs){const w=SHW[o.t];if(!w||o.z>far||o.z+o.d<CL)continue;
-    const h=o.top||1,k=Math.min(1,SHADOW_MAX/(h*-SUN_X)),ox=h*SUN_X*k,oz=h*SUN_Z*k,y=Math.abs(o.x)>1.75?.252:.002;
-    const x0=o.x-w/2,x1=o.x+w/2,z0=Math.max(o.z,CL),z1=o.z+o.d,zs=Math.max(CL,z0+oz);
+    const h=o.top||1,k=Math.min(1,SHADOW_MAX/(h*-SUN_X))*g,ox=h*SUN_X*k,oz=h*SUN_Z*k,y=Math.abs(o.x)>1.75?.252:.002;
+    const x0=o.x-w/2-wx,x1=o.x+w/2+wx,z0=Math.max(o.z,CL),z1=o.z+o.d,zs=Math.max(CL,z0+oz);
     if(o.t==='high')poly([P(x0+ox,y,zs),P(x1+ox,y,zs),P(x1+ox,y,z1+oz),P(x0+ox,y,z1+oz)]);       // nur der Balken
     else poly([P(x1,y,z1),P(x1,y,z0),P(x1+ox,y,zs),P(x0+ox,y,zs),P(x0+ox,y,z1+oz),P(x0,y,z1)])} // Grundfläche + Versatz als Sechseck
-  ctx.fill()}
+  ctx.fill()}}
+// --- Grafik+ Erweiterung: Dunst, Pfützen, Müll/Laub, Tauben, Oberleitung, Graffiti, Laternenlicht ---
+// Viereck ohne Dunst-Umrechnung (für halbtransparente Farben)
+function aq(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
+// Dunst am Horizont: zwei Verläufe (GPU-Modus kann pro Rechteck nur oben/unten)
+function haze(){const y0=hy-H*.1,ym=hy+H*.01,y1=hy+H*.09;ctx.globalAlpha=1;
+  let g=ctx.createLinearGradient(0,y0,0,ym);g.addColorStop(0,'rgba(214,224,232,0)');g.addColorStop(1,'rgba(214,224,232,.5)');ctx.fillStyle=g;ctx.fillRect(0,y0,W,ym-y0);
+  g=ctx.createLinearGradient(0,ym,0,y1);g.addColorStop(0,'rgba(214,224,232,.5)');g.addColorStop(1,'rgba(214,224,232,0)');ctx.fillStyle=g;ctx.fillRect(0,ym,W,y1-ym)}
+// Pfützen: fest verteilt je 11-m-Stück (hsh), spiegeln den Himmel. Drei Zeichenaufrufe für alle: Rand, Wasser, Glanz
+const PUX=[-2.2,-1,-.5,0,.5,1,2.2],PUC=['rgba(40,36,32,.5)','rgba(142,176,206,.9)','rgba(236,244,250,.7)'];
+function puddles(){const step=11,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*step,far=PUDDLE_DIST*DX,n=Math.ceil(far/step);ctx.globalAlpha=1;
+  for(let pass=0;pass<3;pass++){ctx.fillStyle=PUC[pass];ctx.beginPath();
+    for(let i=0;i<=n;i++){const id=b0+i,h=hsh(id*4.7);if(h>.55)continue;
+      const x0=PUX[(hsh(id*8.3)*PUX.length)|0],side=Math.abs(x0)>2,zc=i*step-off+hsh(id*2.9)*step,y=side?.2535:.0035,rx=(side?.24:.34)+h*.3,rz=.45+hsh(id*6.1)*.6;
+      if(zc+rz<CL||zc-rz>far)continue;
+      if(pass===2){const gz=zc-rz*.2,gw=rx*.55;poly([P(x0-gw,y+.0005,gz),P(x0+gw,y+.0005,gz-.05),P(x0+gw,y+.0005,gz+.04),P(x0-gw,y+.0005,gz+.09)]);continue}
+      const g=pass?1:1.14;let first=1;
+      for(let k=0;k<12;k++){const an=k/12*6.283,wb=.84+.3*hsh(id*3.3+k),q=P(x0+Math.cos(an)*rx*g*wb,y+pass*.0003,Math.max(CL,zc+Math.sin(an)*rz*g*wb));if(first){ctx.moveTo(q[0],q[1]);first=0}else ctx.lineTo(q[0],q[1])}ctx.closePath()}
+    ctx.fill()}}
+// Müll und Laub am Gehweg und am Rand des Gleisbetts, fest verteilt je 2-m-Stück, nach Farbe gebündelt
+const LITC=['#b5651d','#c98b2b','#8a5a2b','#d8d3c4','#9c3b2e'];
+function litter(){const step=2,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*step,n=Math.ceil(LITTER_DIST*DX/step);BT={};
+  for(let i=0;i<n;i++){const id=b0+i,z0=i*step-off;for(let j=0;j<3;j++){const h=hsh(id*13.7+j*3.1);if(h>.55)continue;
+    const s=hsh(id*7.3+j)<.5?-1:1,side=hsh(id*3.9+j*5)<.6,x=s*(side?1.97+hsh(id*5.1+j)*.55:1.45+hsh(id*2.3+j)*.24),y=side?.254:.004,z=z0+hsh(id*9.1+j*7)*step,w=.07+h*.1;
+    if(z<CL)continue;bq(LITC[(h*97|0)%LITC.length],P(x-w,y,z),P(x,y,z-w*.7),P(x+w,y,z),P(x,y,z+w*.7))}}
+  bflush(false)}
+// Tauben: sitzen in kleinen Gruppen am Gehweg oder zwischen den Gleisen und fliegen auf, wenn man näher kommt
+function flock(z){const sd=Math.random()<.6,s=Math.random()<.5?-1:1,x=sd?s*SIDE_X:pick([-1.5,-.5,.5,1.5]),y=sd?PLAT:0;
+  if(sd&&blocked(s,z))return;if(st.obs.some(o=>Math.abs(o.x-x)<.65&&z>o.z-1.5&&z<o.z+o.d+1.5))return;
+  const n=3+(Math.random()*3|0);for(let i=0;i<n;i++)st.pg.push({x:x+(Math.random()-.5)*(sd?.45:.2),y,z:z+Math.random()*1.4,tr:5+Math.random()*5,f:0,ph:Math.random()*6,sd:Math.random()*99,vx:0,vy:0,vz:0})}
+function pigeons(dt){const a=st.pg;let n=0;
+  for(const q of a){if(!q.f){if(q.z<q.tr){q.f=1;const s=Math.sign(q.x-st.p.x)||(Math.random()<.5?-1:1);q.vx=s*(1+Math.random()*1.6);q.vy=2.2+Math.random()*1.6;q.vz=2+Math.random()*3}}
+    else{q.x+=q.vx*dt;q.y+=q.vy*dt;q.z+=q.vz*dt;q.vy+=dt*.8;q.ph+=dt*28}
+    if(q.z>-3&&q.y<10)a[n++]=q}a.length=n}
+function drawPigeon(q){const x=q.x,y=q.y,z=q.z;
+  if(q.f){const a=Math.sin(q.ph)*.17;for(const s of[-1,1])quad(P(x+s*.04,y+.07,z+.02),P(x+s*.04,y+.07,z+.17),P(x+s*.26,y+.07+a,z+.13),P(x+s*.26,y+.07+a,z+.04),'#6c7079')}
+  const pk=q.f?0:Math.max(0,Math.sin(st.t*5+q.sd))*.04; // Picken
+  box(x,y,z,.11,.09,.2,'#8d929b');box(x,y+.06-pk,z-.05+pk*.5,.07,.07,.07,'#5b6371');if(!q.f)box(x,y+.02,z+.18,.06,.03,.08,'#5b6371')}
+// Oberleitung: Masten an der Hauswand-Seite alle WIRE_SPAN m mit Querträger, Fahrdraht + durchhängendes Tragseil je Gleis.
+// Als Einträge in der Zeichenliste (5-m-Stücke), damit Züge/Häuser davor richtig verdecken. Nicht in Büro-Abschnitten.
+let WOF=null;
+const inOffice=z=>{for(const o of WOF)if(z>o.z-4&&z<o.z+o.d+4)return true;return false};
+function wireItems(offs){WOF=offs;const far=WIRE_DIST*DX,dd=st.dist;
+  for(let m=Math.ceil((dd+CL)/5)*5;m-dd<far;m+=5){const a=Math.max(CL,m-dd),b=Math.min(m+5-dd,far);if(b<=a||inOffice(a))continue;itm(a,b,undefined,12,null,a,b)}
+  for(let m=Math.ceil((dd+CL)/WIRE_SPAN)*WIRE_SPAN;m-dd<far;m+=WIRE_SPAN){const z=m-dd;if(z<CL||inOffice(z))continue;
+    if(st.obs.some(o=>Math.abs(o.x)>1.6&&(o.t==='annex'||o.t==='canopy'||o.t==='scaf'||o.t==='balc')&&z>o.z-.6&&z<o.z+o.d+.6))continue; // Mast würde durchs Dach/Gerüst gehen
+    itm(z,z+.12,undefined,13,null,z)}}
+function catY(z){const w=(z+st.dist)/WIRE_SPAN,f=w-Math.floor(w);return WIRE_Y+.5-1.6*f*(1-f)}
+function drawWire(a,b){ctx.globalAlpha=1-FOGK;ctx.lineCap='butt';ctx.lineWidth=Math.max(1.2,U*.018*D/(Math.max(a,0)+D));ctx.strokeStyle='#2a2e33';ctx.beginPath();
+  for(const l of[-1,0,1]){const ya=catY(a),yb=catY(b);let p=P(l,WIRE_Y,a);ctx.moveTo(p[0],p[1]);p=P(l,WIRE_Y,b);ctx.lineTo(p[0],p[1]);
+    p=P(l,ya,a);ctx.moveTo(p[0],p[1]);p=P(l,yb,b);ctx.lineTo(p[0],p[1]);p=P(l,WIRE_Y,a);ctx.moveTo(p[0],p[1]);p=P(l,ya,a);ctx.lineTo(p[0],p[1])} // Hänger
+  ctx.stroke();ctx.globalAlpha=1}
+function drawMast(z){const c='#4a5057',top=WIRE_Y+.55;for(const s of[-1,1])box(s*2.55,.25,z,.12,top-.25,.12,c);
+  box(0,top-.12,z,5.2,.12,.1,c);for(const l of[-1,0,1])box(l,WIRE_Y-.02,z,.04,top-WIRE_Y-.1,.04,c)}
+// Graffiti: Blockbuchstaben mit dunklem Umriss und Glanzstreifen auf einer Wand bei x = xs (Fläche zur Kamera)
+const GFC=['#e8463a','#3aa0e8','#f2c230','#8fd14f','#c45ad6','#f28a30'],GOUT='#17171d';
+function graf(xs,y0,z0,len,h,seed,zmin,zmax){const n=3+(hsh(seed)*3|0),lw=len/n,i1=hsh(seed*3.1)*6|0,c1=GFC[i1],c2=GFC[(i1+1+(hsh(seed*5.7)*5|0))%6];
+  BT={};BT[GOUT]=[];BT[c1]=[];BT[c2]=[];
+  for(let i=0;i<n;i++){const a=z0+i*lw,e=a+lw*.86;if(a<zmin||e>zmax)continue;const hh=h*(.7+.3*hsh(seed+i*1.7)),yb=y0+(h-hh)*hsh(seed+i*2.3)*.6,sl=(hsh(seed+i*4.1)-.5)*.14;
+    bq(GOUT,P(xs,yb-.035,a-.035),P(xs,yb+hh+.035,a-.035+sl),P(xs,yb+hh+.035,e+.035+sl),P(xs,yb-.035,e+.035));
+    bq(c1,P(xs,yb,a),P(xs,yb+hh,a+sl),P(xs,yb+hh,e+sl),P(xs,yb,e));
+    bq(c2,P(xs,yb+hh*.55,a+sl*.55),P(xs,yb+hh*.72,a+sl*.72),P(xs,yb+hh*.72,e+sl*.72),P(xs,yb+hh*.55,e+sl*.55))}
+  bflush(false)}
+// Laternenlicht: Lichtfleck am Boden + schwacher Lichtkegel
+function lampLight(x,s,z){const hx=x-s*.44;ctx.fillStyle='rgba(255,214,140,.2)';ctx.beginPath();
+  for(let k=0;k<12;k++){const a=k/12*6.283,q=P(hx+Math.cos(a)*.5,.254,z+Math.sin(a)*.7);k?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])}ctx.closePath();ctx.fill();
+  aq(P(hx-.08,2.8,z),P(hx+.08,2.8,z),P(hx+.5,.26,z),P(hx-.5,.26,z),'rgba(255,228,170,.1)')}
 // Tempostriche am Bildrand, stärker je schneller
 function speedLines(){const f=((st.speed-START_SPEED)/(MAX_SPEED-START_SPEED)-SPEED_LINES_FROM)/(1-SPEED_LINES_FROM);if(f<=0)return;
   const R=Math.hypot(W,H)*.6;ctx.globalAlpha=1;ctx.strokeStyle=`rgba(255,255,255,${(Math.min(1,f)*.3).toFixed(2)})`;ctx.lineWidth=Math.max(1,U*.012);ctx.lineCap='butt';ctx.beginPath();
@@ -724,18 +832,34 @@ function drawBld(b){
     if(!cut){for(let y=1.6;y<b.h;y+=1.2)bfq(x0,y,b.z-.005,b.w,.08,ln);for(let x=x0+.5;x<x1;x+=.9)bfq(x,1.2,b.z-.006,.05,b.h-1.2,ln);bfq(x0,b.h-.6,b.z-.007,b.w,.12,hi)}
     bflush(false);corn();return}
   const rows=Math.floor((b.h-1.3)/.95),fc=Math.floor((b.w-.2)/.8);
-  {wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4)wq(xs+(b.x<0?.005:-.005),.3,b.z+.4,.6,b.d-.8,'#3d4a55');
-    BT={};const sill=shade(b.c,.25),cols=Math.floor((b.d-.3)/1.0);for(let r=0;r<rows;r++){const y=1.3+r*.95;for(let c=0;c<cols;c++){const wz=b.z+.35+c*1.0;if(wz<z)continue;const lit=b.kind!=='bau'&&(r*7+c*13+b.s)%9===0;bwq(xs,y,wz,.55,.5,lit?'#d9c48e':'#27303a');bwq(xs,y-.05,wz-.04,.05,.58,sill)}}bflush(false)}
+  // det: Grafik+-Details in der Nähe (Rahmen, Lichtschein, Vorhänge, Blumenkästen, Regenrinne, Leuchtreklame, Graffiti)
+  const det=HQ&&!LOD&&b.z<BLD_DET*DX&&b.kind!=='bau',sg=b.x<0?1:-1,fr=det?shade(b.c,.42):'',LIT=HQ?LIT_HQ:'#d9c48e',gw=det&&b.s%5===3&&b.d>2.4;
+  {wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4&&!gw)wq(xs+sg*.005,.3,b.z+.4,.6,b.d-.8,'#3d4a55');
+    if(gw&&!cut)graf(xs+sg*.006,.12,b.z+.3,Math.min(b.d-.6,3.6),.78,b.s*7.3,z,b.z+b.d);
+    BT={};if(det){BT[HALO]=[];BT[fr]=[]}const sill=shade(b.c,.25),cols=Math.floor((b.d-.3)/1.0);
+    for(let r=0;r<rows;r++){const y=1.3+r*.95;for(let c=0;c<cols;c++){const wz=b.z+.35+c*1.0;if(wz<z)continue;const lit=b.kind!=='bau'&&(r*7+c*13+b.s)%9===0;
+      if(det){if(lit)bwq(xs,y-.12,wz-.12,.79,.74,HALO);bwq(xs,y-.04,wz-.04,.63,.58,fr)}
+      bwq(xs,y,wz,.55,.5,lit?LIT:'#27303a');bwq(xs,y-.05,wz-.04,.05,.58,sill);
+      if(det){const h=(r*3+c*7+b.s)%7;
+        if(!lit&&h===0){const cc=['#b8a585','#8e4b48','#6d7f95'][(b.s+r)%3];bwq(xs,y+.02,wz+.02,.5,.13,cc);bwq(xs,y+.02,wz+.35,.5,.13,cc)} // Vorhänge
+        if(r<3&&(r*11+c*5+b.s)%6===1){bwq(xs+sg*.07,y-.21,wz-.03,.15,.56,'#6b4a33');bwq(xs+sg*.075,y-.08,wz,.1,.5,'#4f8540');bwq(xs+sg*.077,y-.04,wz+.12,.05,.06,'#c94a3a');bwq(xs+sg*.077,y-.04,wz+.34,.05,.06,'#e8c440')}}}} // Blumenkasten
+    bflush(false)}
   corn();
   if(b.kind==='bau'){const xn=xs+(b.x<0?.02:-.02);ctx.globalAlpha*=.62;wq(xn,1.0,z,b.h-1.0,d,'#3f6e63');ctx.globalAlpha/=.62;
     for(let yy=1.6;yy<b.h;yy+=1.2)wq(xn+(b.x<0?.002:-.002),yy,z,.04,d,'#2c4f46');if(!cut)fq(x0,b.h-.4,b.z-.02,b.w,.4,'#c9a227')}
   if(!cut&&b.d>1.4){if(b.s%3===1)box(xs+(b.x<0?.25:-.25),1.95,b.z+.3,.5,.07,b.d-.6,['#7a2f2f','#2f4a5e','#4b5d3a'][b.s%3])}
-  BT={};
+  BT={};if(det){BT[HALO]=[];BT[fr]=[]}
   for(let r=0;r<rows;r++){
     const y=1.3+r*.95;
-    if(!cut)for(let k=0;k<fc;k++)bfq(x0+.3+k*.8,y,b.z-.005,.45,.55,b.kind!=='bau'&&(r*5+k*11+b.s)%8===0?'#d9c48e':'#27303a');
+    if(!cut)for(let k=0;k<fc;k++){const lit=b.kind!=='bau'&&(r*5+k*11+b.s)%8===0;
+      if(det){if(lit)bfq(x0+.22+k*.8,y-.08,b.z-.004,.61,.71,HALO);bfq(x0+.26+k*.8,y-.04,b.z-.004,.53,.63,fr)}
+      bfq(x0+.3+k*.8,y,b.z-.005,.45,.55,lit?LIT:'#27303a')}
   }
   bflush(false);
+  if(det){wq(xs+sg*.03,b.h-.17,z,.07,d,'#4b5157');if(!cut)wq(xs+sg*.04,.05,b.z+b.d-.32,b.h-.2,.08,'#596068'); // Regenrinne + Fallrohr
+    if(!gw&&b.s%4===1&&b.d>2.2&&b.z+.5>=z){const nz=b.z+.5,nl=Math.min(b.d-1,2.6),ni=b.s%NEON.length,xn=xs+sg*.012; // Leuchtreklame überm Laden
+      aq(P(xn,.94,nz-.14),P(xn,1.32,nz-.14),P(xn,1.32,nz+nl+.14),P(xn,.94,nz+nl+.14),NEON[ni][1]);wq(xn+sg*.002,1.0,nz,.26,nl,'#1d2228');
+      for(let lz=nz+.12,k=0;lz<nz+nl-.15;lz+=.26,k++)if((k*5+b.s)%7)wq(xn+sg*.004,1.05,lz,.16,.17,NEON[ni][0])}}
   if(b.kind==='balk'){const xb=xs,sg=b.x<0?1:-1;for(let yy=2.95;yy<b.h-1;yy+=1.9)for(let bz=b.z+.6;bz<b.z+b.d-1;bz+=2.2){if(bz<z)continue;
     box(xb+sg*.32,yy,bz,.64,.14,1.2,shade(b.c,.18));box(xb+sg*.62,yy+.14,bz,.04,.42,1.2,'#3a3f44')}}
   if(b.s%3===0&&b.z<(GLM?[42,26,0]:[30,18,0])[LOD]*DX){const xv=xs+(b.x<0?.012:-.012);
@@ -793,7 +917,9 @@ function drawObs(o,part){
     if(Math.abs(ex)>.05)wq(ex<0?x+w/2+.003:x-w/2-.003,.82,z,.2,d,shade(o.c,-.2));if(!cut)fq(x-w/2,.82,z-.004,w,.2,o.c);
     for(const rz of[o.z+1.2,o.d>7?oe-3:-99])if(rz>=z&&rz<e)box(x,2.2,rz,.5,.15,1.3,'#7d838a');
     if(Math.abs(ex)>.05){const xs=ex<0?x+w/2+.004:x-w/2-.004;
-      for(let k=0,zz=o.z+.7;zz<oe-.9;k++,zz+=1.05){if(zz<z||zz>=e)continue;if(k%4===2)wq(xs,.38,zz,1.55,.7,'#868d95');else wq(xs,1.28,zz,.5,.8,'#1f2833')}}
+      for(let k=0,zz=o.z+.7;zz<oe-.9;k++,zz+=1.05){if(zz<z||zz>=e)continue;if(k%4===2)wq(xs,.38,zz,1.55,.7,'#868d95');else wq(xs,1.28,zz,.5,.8,'#1f2833')}
+      if(HQ&&!LOD&&z<BLD_DET*DX){if(o.gf===undefined)o.gf=Math.random()<.5?1+Math.random()*999:0; // Graffiti zwischen den Türen (nur manche Züge)
+        if(o.gf)for(let m=0,gz=o.z+3.65;gz<oe-1.2;m++,gz+=4.2)if(gz>=z&&gz<e&&(m+(o.gf|0))%3)graf(xs+(ex<0?.002:-.002),.4,gz,Math.min(2.9,oe-1-gz),.38,o.gf+m*7,CL,oe)}}
     if(cut)return;
     fq(x-.36,1.25,z-.006,.72,.6,'#1b2430');fq(x-.3,1.62,z-.008,.25,.12,'#3b5168');
     fq(x-.36,1.1,z-.006,.72,.07,'#2a2d31');
@@ -878,7 +1004,8 @@ function drawDeco(o){
       const q=l[2];bq(c,P(lx,y,lz+q*.5),P(lx+q*.5,y,lz),P(lx+q,y,lz+q*.5),P(lx+q*.5,y,lz+q));
       if(Math.abs(lx)>1.68&&Math.abs(lx)<1.8)bwq(s*1.749,.02,lz,.22,l[2],c)}
     bflush(o.z<14);return}if(o.z<CL&&o.k!=='bench')return;
-  if(o.k==='lamp'){box(x,.25,z,.08,2.7,.08,'#3c4248');box(x-s*.22,2.92,z,.5,.06,.06,'#3c4248');box(x-s*.44,2.8,z-.04,.2,.12,.16,'#f1e3ae')}
+  if(o.k==='lamp'){if(FX&&o.z<LAMP_LIGHT_DIST*DX)lampLight(x,s,z);box(x,.25,z,.08,2.7,.08,'#3c4248');box(x-s*.22,2.92,z,.5,.06,.06,'#3c4248');box(x-s*.44,2.8,z-.04,.2,.12,.16,HQ?'#fff1c2':'#f1e3ae');
+    if(FX&&o.z<LAMP_LIGHT_DIST*DX){ctx.globalAlpha*=.3;blob(x-s*.44,2.84,z,.24,'#ffe7a8');ctx.globalAlpha/=.3}}
   else if(o.k==='tree'){box(x,.25,z,.55,.32,.55,'#76716b');box(x,.57,z+.22,.1,.9,.1,'#5a4130');blob(x,1.7,z+.25,.5,'#3f6634');blob(x-.18,1.55,z+.2,.32,'#46703a');blob(x+.2,1.6,z+.3,.34,'#46703a');blob(x+.05,1.92,z+.15,.32,'#5a8a48');blob(x-.08,2.02,z+.1,.16,'#6fa05a')}
   else if(o.k==='bench'){const d=o.z+o.d-z;if(d<=0)return;box(x,.25,z+.1,.3,.25,Math.max(.05,d-.2),'#3a3f44');box(x,.5,z,.38,.06,d,'#6b4f35');box(x+s*.17,.56,z,.06,.34,d,'#6b4f35')}
   else{box(x,.25,z,.28,.48,.28,'#2f4f3f');box(x,.73,z,.3,.05,.3,'#263f33')}
@@ -962,20 +1089,36 @@ function drawPlayer(){
 
 let lt=performance.now();
 // ===== Hauptschleife & automatische Qualitätsanpassung =====
-let wmx=0,we=5,fn=0,LOD=0,fc2=0,fT=0,lastF=60,good=0;const QB=QS;
-// Bildraten-Deckel: über ~95 Hz (z. B. 120 Hz) nur jedes 2. Bild zeichnen, sonst jedes.
-// Zählt Takte statt Zeit, damit 90-Hz-Displays nicht auf 45 FPS fallen.
-let lr=0,tk=16.7,odd=0;
+// Stufen (Anzeige S0-S3): S0 = Bildschirmtakt + alle Details, S1 = 60 FPS + alle Details,
+// S2 = 60 FPS ohne die teuren Grafik+-Effekte (Lichtkegel, Pfützen, Tauben), S3 = 60 FPS + weniger Details (LOD 1).
+// Reicht S3 nicht, sinkt nur noch die Auflösung (QS). Jede Stufe hat ihr eigenes Zeitbudget pro Bild (1000/Ziel-FPS).
+let wmx=0,we=5,fn=0,LOD=0,QL=0,FX=false,fc2=0,fT=0,lastF=60,good=0,bad=0,cool=0,coolD=10000,upAt=-1e9;const QB=QS;
+const QL_MAX=3,CAP_MS=1000/60;
+let lr=0,tk=16.7,odd=0,acc=0;
+// Ziel-FPS einer Stufe: S0 = Bildschirmtakt (über ~95 Hz nur jedes 2. Bild), ab S1 höchstens 60
+const tfps=q=>{const hz=1000/tk;return q>=1?Math.min(60,hz):hz>95?hz/2:hz};
+function setQL(q){QL=q;acc=0;good=bad=0}
+// runter: erst Stufe, dann Auflösung. Fällt es kurz nach dem Hochschalten wieder, länger warten (kein Hin und Her)
+function qDown(t){coolD=t-upAt<20000?Math.min(120000,coolD*2):10000;cool=t+coolD;
+  if(QL<QL_MAX)setQL(QL+1);else if(QS>.9){QS-=.1;needResize=true}good=bad=0}
+// hoch: erst Auflösung zurück, dann Stufe
+function qUp(t){upAt=t;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(QL>0)setQL(QL-1);good=bad=0}
 function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
-  if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
+  // Bildraten-Deckel (zählt Takte statt Zeit): ab S1 60 FPS (90 Hz -> 2 von 3 Bildern, 120 Hz -> jedes 2.), S0 wie bisher
+  if(QL>=1&&tk<15){acc+=tk;if(acc<CAP_MS-tk*.5-.5){requestAnimationFrame(loop);return}acc=Math.max(-CAP_MS,acc-CAP_MS)}
+  else if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
   if(needResize){needResize=false;resize()}
-  DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ&&LOD<2?FAR_HQ:FAR_N;
+  LOD=QL>=3?1:0;FX=HQ&&QL<2;DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ?FAR_HQ:FAR_N;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
   const t0=performance.now();
 if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*3.5)}draw();if(GLM)ctx.flush();
   const w=performance.now()-t0;we+=(w-we)*.05;if(w>wmx)wmx=w;
   fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
-  if(++fn>90){fn=0;if(lastF<57)good=0;if(we>11||lastF<54&&lastF>36&&running&&!paused){if(LOD<2)LOD++;else if(QS>.9){QS-=.1;needResize=true}}else if(we<6&&lastF>=57&&++good>8){good=0;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(LOD>0)LOD--}}
+  // alle ~90 Bilder prüfen: 2x hintereinander zu langsam -> runter; ~6x mit genug Luft fürs nächsthöhere Budget -> hoch
+  if(++fn>90){fn=0;const tf=tfps(QL),act=running&&!paused,slow=we>1000/tf*.85||act&&lastF<tf*.9&&lastF>tf*.4;
+    if(slow){good=0;if(++bad>=2)qDown(t)}
+    else{bad=0;const ok=lastF>=tf*.95&&t>cool&&(QS<QB-.01?we<1000/tf*.6:QL>0&&we<1000/tfps(QL-1)*.7);
+      if(!ok)good=0;else if(++good>=6)qUp(t)}}
   requestAnimationFrame(loop)}
 function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;devUI(st.dev);godUI();$('pause').hidden=st.dev}else reset();showBest();lt=performance.now();requestAnimationFrame(loop)}
 try{window.claude?.hot?.snapshot?.(()=>({st,running}))}catch(e){}
