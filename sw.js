@@ -1,6 +1,6 @@
 // Service Worker für Gleis-Runner: macht das Spiel offline spielbar.
 // Bei Änderungen an den Dateien VERSION hochzählen, dann wird der alte Cache ersetzt.
-const VERSION = 'gr-v3';
+const VERSION = 'gr-v4';
 const FILES = ['./', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
@@ -19,6 +19,9 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   // Seite selbst: erst Netz (damit Updates ankommen), offline aus dem Cache
+  // Andere Seiten im Repo (z. B. klingenzauber/) nicht anfassen
+  const root = new URL('./', self.registration.scope).pathname;
+  if (url.origin === location.origin && url.pathname !== root && url.pathname !== root + 'index.html' && !url.pathname.startsWith(root + 'icons/') && !url.pathname.endsWith('manifest.webmanifest')) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(res => {
       const copy = res.clone(); caches.open(VERSION).then(c => c.put('./index.html', copy)); return res;
