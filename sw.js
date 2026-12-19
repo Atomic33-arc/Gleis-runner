@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   // Seite selbst: erst Netz (damit Updates ankommen), offline aus dem Cache
-  // Andere Seiten im Repo (z. B. klingenzauber/) nicht anfassen
+  // Andere Seiten im Repo (z. B. slash/) nicht anfassen
   const root = new URL('./', self.registration.scope).pathname;
   if (url.origin === location.origin && url.pathname !== root && url.pathname !== root + 'index.html' && !url.pathname.startsWith(root + 'icons/') && !url.pathname.endsWith('manifest.webmanifest')) return;
   if (req.mode === 'navigate') {
