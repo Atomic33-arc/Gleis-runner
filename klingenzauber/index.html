@@ -78,7 +78,7 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
     <p>Wenn es eng wird, ball die Hand zur Faust und reiß sie dann auf, wie eine Explosion. Das ist der Klingensturm: Eine Druckwelle rollt übers Feld und schleudert Roboter und Drohnen weg. Die schweren Mechs halten sie aus und rutschen nur ein Stück zurück. Danach braucht er 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
-    <p>Halt die Hand gerade wie ein Messer, alle Finger gestreckt und eng zusammen, auch der Daumen gerade, am besten halb schräg zur Kamera. Dann fährt die Bodenklinge knapp über der Straße durchs ganze Feld und schneidet Roboter und Mechs an den Beinen durch. Auch sie braucht 10 Sekunden zum Nachladen. Am PC: Taste G.</p>
+    <p>Halt die Hand gerade wie ein Messer, alle Finger gestreckt und eng zusammen, Daumen eng an die Hand gelegt, am besten halb schräg zur Kamera. Dann fährt die Bodenklinge knapp über der Straße durchs ganze Feld und schneidet Roboter und Mechs an den Beinen durch. Auch sie braucht 10 Sekunden zum Nachladen. Am PC: Taste G.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -539,7 +539,9 @@ function onHand(res){
   // gerade = Luftlinie vom Gelenk zur Spitze fast so lang wie die Glieder zusammen
   const straight=(j)=>d2(lm[j[0]],lm[j[3]])/(d2(lm[j[0]],lm[j[1]])+d2(lm[j[1]],lm[j[2]])+d2(lm[j[2]],lm[j[3]]))>.9;
   const fingersStraight=[[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]].every(straight);
-  const thumbStraight=straight([1,2,3,4])&&d2(lm[0],lm[4])>d2(lm[0],lm[3])*1.04;
+  // Daumen eng an der Hand: Spitze nah an der Linie des Zeigefingers (funktioniert auch, wenn er verdeckt ist)
+  const segD=(p,a,c)=>{const vx=c.x-a.x,vy=c.y-a.y,l=vx*vx+vy*vy||1e-9,t=Math.max(0,Math.min(1,((p.x-a.x)*vx+(p.y-a.y)*vy)/l));return Math.hypot(p.x-a.x-vx*t,p.y-a.y-vy*t);};
+  const thumbStraight=segD(lm[4],lm[5],lm[8])/size<.3;
   if(ext&&tight&&fingersStraight&&thumbStraight&&pr>.5&&!pinched&&now>noKnifeUntil){if(!knifeSince)knifeSince=now;if(!knifeUsed&&now-knifeSince>300){knifeUsed=true;doFloor();}gest.textContent='Messerhand';return;}
   knifeSince=0;if(!(ext&&tight))knifeUsed=false;
   if(!pinched&&pr<.32&&!curled[0]){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
