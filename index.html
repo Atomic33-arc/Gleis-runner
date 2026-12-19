@@ -193,7 +193,8 @@ const $=id=>document.getElementById(id);
 let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
 const D=4.6,FAR=80;
 function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;CH=(gy-hy)/U}
-const ro=new ResizeObserver(resize);ro.observe(cv);resize();
+// Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
+let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
 
 let camY=0;
 // ===== Kamera & Projektion (3D -> Bildschirm) =====
@@ -905,13 +906,18 @@ function drawPlayer(){
 let lt=performance.now();
 // ===== Hauptschleife & automatische Qualitätsanpassung =====
 let we=5,fn=0,LOD=0,fc2=0,fT=0,lastF=60,good=0;const QB=QS;
-function loop(t){if(t-lt<1000/64){requestAnimationFrame(loop);return}
+// Bildraten-Deckel: über ~95 Hz (z. B. 120 Hz) nur jedes 2. Bild zeichnen, sonst jedes.
+// Zählt Takte statt Zeit, damit 90-Hz-Displays nicht auf 45 FPS fallen.
+let lr=0,tk=16.7,odd=0;
+function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
+  if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
+  if(needResize){needResize=false;resize()}
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
   const t0=performance.now();
 if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*3.5)}draw();if(GLM)ctx.flush();
   const w=performance.now()-t0;we+=(w-we)*.05;
   fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
-  if(++fn>90){fn=0;if(lastF<57)good=0;if(we>11||lastF<54&&lastF>36&&running&&!paused){if(LOD<2)LOD++;else if(QS>.9){QS-=.1;resize()}}else if(we<6&&lastF>=57&&++good>8){good=0;if(QS<QB-.01){QS=Math.min(QB,QS+.05);resize()}else if(LOD>0)LOD--}}
+  if(++fn>90){fn=0;if(lastF<57)good=0;if(we>11||lastF<54&&lastF>36&&running&&!paused){if(LOD<2)LOD++;else if(QS>.9){QS-=.1;needResize=true}}else if(we<6&&lastF>=57&&++good>8){good=0;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(LOD>0)LOD--}}
   requestAnimationFrame(loop)}
 function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;devUI(st.dev);godUI();$('pause').hidden=st.dev}else reset();showBest();lt=performance.now();requestAnimationFrame(loop)}
 try{window.claude?.hot?.snapshot?.(()=>({st,running}))}catch(e){}
