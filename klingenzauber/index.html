@@ -20,6 +20,7 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-
 .bar i{display:block;height:100%;width:100%}
 #hp i{background:#cfc6b2}
 #mana i{background:var(--gold)}
+#cd i{background:#f08a3a}
 #score{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));text-align:right;font-family:"IM Fell English SC",Georgia,serif;font-size:28px;line-height:1.1;pointer-events:none}
 #score small{display:block;font:14px "Alegreya Sans",sans-serif;color:var(--muted)}
 #cam{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));width:176px;aspect-ratio:4/3;border-radius:6px;overflow:hidden;background:var(--deep);pointer-events:none}
@@ -56,7 +57,8 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
 
 <div id="hud">
   <span>Turm</span><div class="bar" id="hp"><i></i></div>
-  <span id="manaLbl">Mana</span><div class="bar" id="mana"><i></i></div>
+  <span>Mana</span><div class="bar" id="mana"><i></i></div>
+  <span id="cdLbl">Faust bereit</span><div class="bar" id="cd"><i></i></div>
 </div>
 <div id="score">0<small>Welle 1</small></div>
 
@@ -73,7 +75,7 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <h1>Klingenzauber</h1>
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
-    <p>Ist das Mana ganz voll, ball die Hand kurz zur Faust. Dann explodiert alles auf dem Feld, und das Mana ist leer. Am PC geht das auch mit der Taste F.</p>
+    <p>Wenn es eng wird, ball die Hand zur Faust. Eine Druckwelle rollt vom Turm übers Feld und sprengt jeden Gegner. Danach braucht die Faust 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -253,6 +255,7 @@ addEventListener('resize',resize);resize();
 
 /* ---------- Spielzustand ---------- */
 let enemies=[],pieces=[],fx=[],queue=[],state='menu';
+const BLAST_CD=10;let blastCd=0,slow=0,shake=0,blast=null,RDT=0;
 let wall=100,mana=100,score=0,wave=0,spawnT=0,gapT=0;
 let stroke=null;const cur={x:-99,y:-99,vis:false,down:false};
 
@@ -270,7 +273,7 @@ function startWave(n){
   queue=list;spawnT=1;
   addText(VW/2,VH*.3,'Welle '+n,'#efe6d4',38);
 }
-function newGame(){document.getElementById('ctrl').hidden=false;enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
+function newGame(){blastCd=0;slow=0;shake=0;blast=null;document.getElementById('ctrl').hidden=false;enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
 
 /* ---------- Schneiden ---------- */
 function cut(b,A,B,push){
@@ -323,12 +326,10 @@ function doCut(A,B){
 
 function doBlast(){
   if(state!=='play')return;
-  if(mana<99.5){addText(VW/2,VH*.4,'Mana muss voll sein','#c9b9a0',24);return;}
-  mana=0;fx.push({k:'flash',life:.5,max:.5});
-  let pts=0;const n=enemies.length;
-  for(const b of enemies.slice()){explode(b,b.x,G+40,380);pts+=PTS[b.type];}
-  enemies=[];score+=pts;
-  addText(VW/2,VH*.4,n?'Alles weg, +'+pts:'Leeres Feld','#e8b44a',36);
+  if(blastCd>0){addText(VW/2,VH*.4,'Faust lädt noch '+Math.ceil(blastCd)+' s','#c9b9a0',24);return;}
+  blastCd=BLAST_CD;
+  for(const b of enemies)b.doomed=true;
+  blast={x:VW/2,y:VH*.45,r:0,charge:.7};
 }
 
 /* ---------- Striche ---------- */
@@ -378,6 +379,14 @@ function update(dt){
       if(front<WALLX-10){enemies.splice(enemies.indexOf(b),1);b.vx=60;explode(b,b.x-20,b.y,200);if(state==='play')wall-=6;sparks([b.x-10,b.y],[b.x+10,b.y],12,'#f08a3a');}
     }
   }
+  if(blast){
+    if(blast.charge>0){blast.charge-=RDT;if(blast.charge<=0){slow=.9;shake=.7;fx.push({k:'flash',life:.3,max:.3});addText(VW/2,VH*.22,'Klingensturm','#e8b44a',52);}}
+    else blast.r+=1400*RDT;
+    for(const b of enemies.slice()){if(b.doomed&&Math.hypot(b.x-blast.x,b.y-blast.y)<blast.r){
+      enemies.splice(enemies.indexOf(b),1);explode(b,blast.x,blast.y+120,650);score+=PTS[b.type];
+      sparks([b.x-20,b.y-20],[b.x+20,b.y+20],8,'#f6d07a');}}
+    if(blast.r>VW*1.1){for(const b of enemies.slice())if(b.doomed){enemies.splice(enemies.indexOf(b),1);explode(b,blast.x,blast.y,500);score+=PTS[b.type];}blast=null;}
+  }
   const robots=enemies.filter(e=>e.type==='robot');
   for(let i=pieces.length-1;i>=0;i--){
     const p=pieces[i];
@@ -411,7 +420,8 @@ function drawBody(b,alpha){
 }
 function draw(){
   ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(bg,0,0);
-  ctx.setTransform(dpr*scale,0,0,dpr*scale,0,dpr*offY);
+  const sh=shake>0?shake*14:0;
+  ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*scale*R(-sh,sh),dpr*(offY+scale*R(-sh,sh)));
   if(wall<100){ctx.strokeStyle='rgba(30,26,22,.7)';ctx.lineWidth=2;const n=Math.floor((100-wall)/12);
     seed=3;for(let i=0;i<n;i++){let x=10+srnd()*(WALLX-20),y=G-140+srnd()*120;ctx.beginPath();ctx.moveTo(x,y);for(let k=0;k<4;k++){x+=srnd()*14-7;y+=8+srnd()*8;ctx.lineTo(x,y);}ctx.stroke();}}
   ctx.fillStyle='rgba(15,16,20,.4)';
@@ -419,6 +429,13 @@ function draw(){
   for(const b of enemies)if(b.type==='mech')drawBody(b,1);
   for(const b of enemies)if(b.type!=='mech')drawBody(b,1);
   for(const p of pieces)drawBody(p,Math.min(1,p.life));
+  if(blast&&blast.charge>0){const k=1-blast.charge/.7;
+    ctx.fillStyle='rgba(17,21,30,'+.35*k+')';ctx.fillRect(0,-offY/scale,VW,VH+2*offY/scale);
+    ctx.fillStyle='rgba(255,250,240,.25)';ctx.beginPath();ctx.arc(blast.x,blast.y,10+30*k,0,7);ctx.fill();
+    ctx.fillStyle='#fffaf0';ctx.beginPath();ctx.arc(blast.x,blast.y,3+13*k*k,0,7);ctx.fill();}
+  else if(blast){const r=blast.r,fade=Math.max(0,1-r/(VW*1.1));
+    ctx.fillStyle='rgba(255,250,240,'+.75*fade+')';ctx.beginPath();ctx.arc(blast.x,blast.y,r,0,7);ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,'+fade+')';ctx.lineWidth=14*fade+2;ctx.stroke();}
   for(const f of fx){
     const a=Math.max(0,f.life/f.max);
     if(f.k==='slash'){ctx.lineCap='round';ctx.strokeStyle='rgba(232,180,74,'+a*.6+')';ctx.lineWidth=12*a;ctx.beginPath();ctx.moveTo(f.A[0],f.A[1]);ctx.lineTo(f.B[0],f.B[1]);ctx.stroke();
@@ -433,11 +450,14 @@ function draw(){
 }
 const hpI=document.querySelector('#hp i'),manaI=document.querySelector('#mana i'),scoreEl=document.getElementById('score');
 let lastHud='';
-const manaLbl=document.getElementById('manaLbl');let lastFull=null;
-function hud(){const full=mana>=99.5;if(full!==lastFull){lastFull=full;manaLbl.textContent=full?'Mana voll, Faust bereit':'Mana';}hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
+const cdI=document.querySelector('#cd i'),cdLbl=document.getElementById('cdLbl');let lastCd='';
+function hud(){const c=blastCd>0?'Faust lädt, '+Math.ceil(blastCd)+' s':'Faust bereit';if(c!==lastCd){lastCd=c;cdLbl.textContent=c;}cdI.style.width=(100-blastCd/BLAST_CD*100)+'%';hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
   const h=score+'|'+wave;if(h!==lastHud){lastHud=h;scoreEl.firstChild.textContent=score;scoreEl.lastChild.textContent='Welle '+Math.max(1,wave);}}
 let last=performance.now();
-function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state!=='pause')update(dt);draw();hud();requestAnimationFrame(loop);}
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(state==='play'){blastCd=Math.max(0,blastCd-dt);slow=Math.max(0,slow-dt);shake=Math.max(0,shake-dt);}
+  RDT=state==='play'?dt:0;
+  if(state!=='pause')update(dt*(blast&&blast.charge>0?.06:slow>0?.3+.7*(1-slow/.9)**2:1));draw();hud();requestAnimationFrame(loop);}
 requestAnimationFrame(loop);
 
 /* ---------- Maus und Touch ---------- */
