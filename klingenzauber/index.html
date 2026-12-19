@@ -75,7 +75,7 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <h1>Klingenzauber</h1>
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
-    <p>Wenn es eng wird, ball die Hand zur Faust. Eine Druckwelle rollt vom Turm übers Feld und sprengt jeden Gegner. Danach braucht die Faust 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
+    <p>Wenn es eng wird, ball die Hand zur Faust. Eine Druckwelle rollt übers Feld und schleudert Roboter und Drohnen weg. Die schweren Mechs halten sie aus und rutschen nur ein Stück zurück. Danach braucht die Faust 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -372,7 +372,13 @@ function update(dt){
       if(front>WALLX+2){b.x-=(42+wave*3)*dt;b.bob=-Math.abs(Math.sin(b.t*9))*3;}
       else{b.bob=0;b.rot=Math.sin(b.t*8)*.08;if(state==='play')wall-=3*dt;}
     }else if(b.type==='mech'){
-      if(front>WALLX+2){b.x-=22*dt;b.bob=-Math.abs(Math.sin(b.t*3))*3;}
+      if(b.knock>0){
+        // schwer: rutscht nur kurz, Füße schleifen, kippt nach hinten und wippt zurück
+        b.knock-=dt;const t=1-b.knock/1.1;b.x+=b.kv*dt;b.kv*=Math.pow(.004,dt);b.bob=0;
+        b.rot=Math.sign(b.kv||1)*(t<.45?Math.sin(t/.45*Math.PI/2)*.1:.1*Math.cos((t-.45)/.55*Math.PI*1.5)*(1-t));
+        if(Math.abs(b.kv)>20&&Math.random()<.6)fx.push({k:'spark',x:b.x+R(-30,30),y:G,vx:-Math.sign(b.kv)*R(40,120),vy:R(-140,-60),life:.5,max:.5,col:'#8a8578'});
+        if(b.knock<=0){b.rot=0;shake=Math.max(shake,.15);}}
+      else if(front>WALLX+2){b.x-=22*dt;b.bob=-Math.abs(Math.sin(b.t*3))*3;}
       else if(state==='play')wall-=9*dt;
     }else if(b.type==='drone'){
       b.x-=(85+wave*4)*dt;b.y=b.baseY+Math.sin(b.t*2.5)*14;b.vx=-90;
@@ -382,10 +388,14 @@ function update(dt){
   if(blast){
     if(blast.charge>0){blast.charge-=RDT;if(blast.charge<=0){slow=.9;shake=.7;fx.push({k:'flash',life:.3,max:.3});addText(VW/2,VH*.22,'Klingensturm','#e8b44a',52);}}
     else blast.r+=1400*RDT;
-    for(const b of enemies.slice()){if(b.doomed&&Math.hypot(b.x-blast.x,b.y-blast.y)<blast.r){
-      enemies.splice(enemies.indexOf(b),1);explode(b,blast.x,blast.y+120,650);score+=PTS[b.type];
-      sparks([b.x-20,b.y-20],[b.x+20,b.y+20],8,'#f6d07a');}}
-    if(blast.r>VW*1.1){for(const b of enemies.slice())if(b.doomed){enemies.splice(enemies.indexOf(b),1);explode(b,blast.x,blast.y,500);score+=PTS[b.type];}blast=null;}
+    for(const b of enemies.slice()){if(b.doomed&&(Math.hypot(b.x-blast.x,b.y-blast.y)<blast.r||blast.r>VW*1.1)){
+      b.doomed=false;sparks([b.x-20,b.y-20],[b.x+20,b.y+20],8,'#f6d07a');
+      if(b.type==='mech'){b.knock=1.1;b.kv=Math.sign(b.x-blast.x||1)*150;continue;}
+      // kleine Gegner fliegen als Ganzes weg und drehen sich dabei
+      enemies.splice(enemies.indexOf(b),1);score+=PTS[b.type];
+      const q=asPiece(b),dx=b.x-blast.x,dy=b.y-blast.y,d=Math.hypot(dx,dy)||1;
+      q.vx=dx/d*R(700,950);q.vy=dy/d*R(300,500)-R(450,650);q.va=R(8,14)*Math.sign(dx||1);q.life=3.5;q.hot=.3;addPieces([q]);}}
+    if(blast.r>VW*1.1)blast=null;
   }
   const robots=enemies.filter(e=>e.type==='robot');
   for(let i=pieces.length-1;i>=0;i--){
