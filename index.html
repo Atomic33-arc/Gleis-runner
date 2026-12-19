@@ -64,7 +64,8 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
       <p style="font-size:14px;color:#5a6875;margin-top:10px">Am Handy: wischen</p>
       <p id="bestStart" style="font-weight:700"></p>
       <button id="go">Los geht's</button><br>
-      <button id="dev" class="sec">Entwicklermodus</button>
+      <button id="dev" class="sec">Entwicklermodus</button><br>
+      <button id="hq" class="sec">Grafik+: aus</button>
       <p style="font-size:13px;color:#5a6875;margin-top:8px">Entwicklermodus: unverwundbar, mit God-Mode-Knopf läufst du durch alles durch, du läufst nur, solange du Shift oder den runden Knopf unten links hältst – mit dem anderen Finger kannst du dabei wischen. Esc = zurück.</p>
     </div>
   </div>
@@ -124,6 +125,18 @@ const SLIDE_GRACE=.5,       // m: so weit darf man nach Balkenkontakt noch rutsc
       NOD_TIME=.3,          // s: Dauer des Nickens
       SHAKE_TIME=.3,        // s: Bildschirmruckeln
       SHAKE_AMP=.05;        // Ruckel-Stärke (Anteil der Bildeinheit U)
+// Grafik+ (umschaltbar, nur Darstellung – Spielablauf bleibt gleich)
+const SUN_X=-.45,           // Schattenversatz zur Seite je m Höhe (Sonne von rechts)
+      SUN_Z=-.15,           // und leicht nach vorn (Schatten fällt Richtung Kamera)
+      SHADOW_MAX=1.4,       // m: längster Schatten
+      SHADOW_COL='rgba(18,22,32,.38)',
+      SUN_SIDE=[-.14,-.46],  // Grafik+: Seitenflächen hell (zur Sonne, rechts) / dunkel (links); sonst beide -.36
+      SHADOW_DIST=40,       // m: Schatten nur bis hier
+      HQ_DETAIL=1.4,        // Faktor auf die Detail-Sichtweiten (Fenster, Efeu, Kanten, Dunst)
+      GRAVEL_TIES=20,       // Schwellen mit Schotter vor der Kamera
+      SPEED_LINES_FROM=.5,  // Tempostriche ab diesem Anteil zwischen Start- und Höchsttempo
+      DUST_N=8;             // Staubwolken beim Landen
+const SHW={train:.92,crate:.8,cart:.8,low:.9,high:.9}; // Schattenbreite je Hindernistyp
 // Spielfigur: Bewegung (Winkel in rad, Wege in m)
 const RUN_LEAN=.16,         // Vorlage des Oberkörpers beim Rennen
       RUN_TWIST=.2,         // Oberkörper dreht gegen die Beine
@@ -164,11 +177,12 @@ function makeGL(gl,cv){
     lineTo(x,y){if(!this.cur)return this.moveTo(x,y);this.cur.p.push([x,y])},
     closePath(){if(this.cur)this.cur.c=true},
     fill(){const c=col(this.fillStyle),a=this.globalAlpha;for(const s of this.paths){const p=s.p;for(let i=1;i+1<p.length;i++)tri(p[0],p[i],p[i+1],c,a)}},
+    // Optimierung: keine Kopie des Pfads und keine Eck-Arrays pro Strich (weniger Müll für den Garbage Collector)
     stroke(){const c=col(this.strokeStyle),a=this.globalAlpha,w=this.lineWidth/2,cap=this.lineCap;
-      for(const s of this.paths){const p=s.p.slice();if(s.c&&p.length>2)p.push(p[0]);
-        for(let i=0;i+1<p.length;i++){let[x0,y0]=p[i],[x1,y1]=p[i+1];const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1,nx=-dy/L*w,ny=dx/L*w;
+      for(const s of this.paths){const p=s.p,m=p.length,N=s.c&&m>2?m:m-1;
+        for(let i=0;i<N;i++){const P0=p[i],P1=p[i+1<m?i+1:0];let x0=P0[0],y0=P0[1],x1=P1[0],y1=P1[1];const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1,nx=-dy/L*w,ny=dx/L*w;
           if(cap==='square'){const ex=dx/L*w,ey=dy/L*w;x0-=ex;y0-=ey;x1+=ex;y1+=ey}
-          const A=[x0+nx,y0+ny],B=[x1+nx,y1+ny],C=[x1-nx,y1-ny],D=[x0-nx,y0-ny];tri(A,B,C,c,a);tri(A,C,D,c,a);
+          vtx(x0+nx,y0+ny,c,a);vtx(x1+nx,y1+ny,c,a);vtx(x1-nx,y1-ny,c,a);vtx(x0+nx,y0+ny,c,a);vtx(x1-nx,y1-ny,c,a);vtx(x0-nx,y0-ny,c,a);
           if(cap==='round'){circ(x0,y0,w,w,c,a);circ(x1,y1,w,w,c,a)}}}},
     fillRect(x,y,w,h){const f=this.fillStyle,a=this.globalAlpha;
       if(f&&f.lin){const ca=f.at(y),cb=f.at(y+h);vtx(x,y,ca,a);vtx(x+w,y,ca,a);vtx(x+w,y+h,cb,a);vtx(x,y,ca,a);vtx(x+w,y+h,cb,a);vtx(x,y+h,cb,a);return}
@@ -180,7 +194,9 @@ function makeGL(gl,cv){
     createRadialGradient(){return{addColorStop(){}}},
     flush(){gl.viewport(0,0,cv.width,cv.height);gl.uniform2f(uR,cv.width/(cv.width/cv.clientWidth||1),cv.height/(cv.height/cv.clientHeight||1));
       gl.bufferData(gl.ARRAY_BUFFER,V.subarray(0,n*6),gl.STREAM_DRAW);gl.drawArrays(gl.TRIANGLES,0,n);n=0}};
-  function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0));for(let i=0;i<N;i++){const t0=i/N*6.2832,t1=(i+1)/N*6.2832;tri([x,y],[x+Math.cos(t0)*rx,y+Math.sin(t0)*ry],[x+Math.cos(t1)*rx,y+Math.sin(t1)*ry],c,a)}}
+  // Kreis: Sinus/Kosinus je Feinheit nur einmal berechnen, Ecken direkt in den Puffer (Optimierung)
+  const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
+  function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
   const f0=o.fill;o.fill=function(){if(this._c){const[x,y,rx,ry]=this._c;this._c=null;circ(x,y,rx,ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
   const b0=o.beginPath;o.beginPath=function(){this._c=null;b0.call(this)};
   return o}
@@ -190,6 +206,7 @@ const cv=document.getElementById('c');let ctx,GLM=false;
  if(want)try{const g=cv.getContext('webgl',{alpha:false,antialias:true,premultipliedAlpha:false});if(g){ctx=makeGL(g,cv);GLM=true}}catch(e){GLM=false}
  if(!GLM)ctx=cv.getContext('2d')}
 const $=id=>document.getElementById(id);
+let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
 let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
 const D=4.6,FAR=80;
 function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;CH=(gy-hy)/U}
@@ -226,11 +243,11 @@ function qs(a,b,c,d,col,e){quad(a,b,c,d,col);if(e){ctx.strokeStyle=e;ctx.lineWid
 function box(x,y,z,w,h,d,col){
   const x0=x-w/2,x1=x+w/2,y1=y+h,z1=z+d,p0=P(x0,y,z),p1=P(x1,y,z);
   {const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4||Math.min(p0[1],f0[1])<-4&&P(x0,y1,z)[1]<-4&&false)return}
-  const big=LOD===0&&z<(GLM?45:28)&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
+  const big=LOD===0&&z<(GLM?45:28)*DX&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
   if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),shade(col,.32),e);
   const zc=Math.max(0,z+Math.min(d,4)*.5),bend=CV*zc*zc;
-  if(x1+bend<-.02)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,-.36),e);
-  if(x0+bend>.02)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,-.36),e);
+  if(x1+bend<-.02)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,HQ?SUN_SIDE[0]:-.36),e);
+  if(x0+bend>.02)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,HQ?SUN_SIDE[1]:-.36),e);
   qs(p0,p1,P(x1,y1,z),P(x0,y1,z),col,e);
 }
 
@@ -437,13 +454,13 @@ function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco])for(const o o
 function devCollide(o,p,switching,blocked,mv){if(st.god)return blocked;
   if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
 // FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
-function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`Dev · ${fps} FPS · ${we.toFixed(1)} ms · Stufe ${LOD} · ${GLM?'GPU':'CPU'}`}
+function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`Dev · ${fps} FPS · ${we.toFixed(1)} ms · Stufe ${LOD} · ${GLM?'GPU':'CPU'}${HQ?' · Grafik+':''}`}
 
 // ===== Steuerung =====
 function input(a){
   if(!running)return;const p=st.p;
-  if(a==='l'&&p.lane>-LANE_MAX)p.lane--;
-  if(a==='r'&&p.lane<LANE_MAX)p.lane++;
+  if(a==='l'&&p.lane>-LANE_MAX){p.lane--;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
+  if(a==='r'&&p.lane<LANE_MAX){p.lane++;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
   if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=JUMP_V;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=JUMP_BUFFER}
   if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=DIVE_V;p.roll=ROLL_TIME}
 }
@@ -479,6 +496,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&running&&s
 let deadAt=0;
 const score=()=>Math.max(0,Math.floor(st.dist)+st.coins*COIN_POINTS-(st.pen||0));
 function toStart(){$('over').hidden=true;$('start').hidden=false;$('go').focus?.()}
+// Grafik+ umschalten (wird gespeichert)
+function hqUI(){$('hq').textContent='Grafik+: '+(HQ?'an':'aus')}
+$('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e){}hqUI()};hqUI();
 $('go').onclick=()=>begin(false);$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
 
 function crash(){
@@ -512,7 +532,7 @@ function update(dt){
     for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()<.5?-.13:.13),y:p.y+.03,z:.1,vx:(Math.random()-.5)*1.6,vy:1+Math.random()*2.6,vz:-(2+Math.random()*5),life:.2+Math.random()*.3})}}
   else if(p.grind){p.grind=0;if(p.y<1.2){p.vy=GRIND_POP_V;p.roll=0;p.coy=0}}
   {const of=st.obs.find(o=>o.t==='office'&&o.z<.35&&o.z+o.d>-.3&&Math.abs(p.x)<3.3);if(of){const cap=p.y>=1.9?3.25:.75;if(p.y>cap&&p.y<cap+.6){p.y=cap;p.vy=Math.min(0,p.vy)}}}
-  const onG=p.y<=groundAt(p.x)+.02;st.shake=Math.max(0,(st.shake||0)-dt);if(onG&&p.wasG===false)p.land=.18;p.wasG=onG;p.land=Math.max(0,(p.land||0)-dt);
+  const onG=p.y<=groundAt(p.x)+.02;st.shake=Math.max(0,(st.shake||0)-dt);if(onG&&p.wasG===false){p.land=.18;if(HQ&&!LOD)dust(p)}p.wasG=onG;p.land=Math.max(0,(p.land||0)-dt);
   for(let i=0;i<3;i++)st.busy[i]-=mv;st.nextRow-=mv;
   while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(ROW_GAP_MIN,ROW_GAP_MAX-st.dist*ROW_GAP_SHRINK)}
   // nur neu filtern, wenn wirklich etwas weg muss (spart pro Bild mehrere neue Listen -> weniger Ruckler durch Speicherbereinigung)
@@ -613,10 +633,12 @@ function drawScene(){
   strip(-1.75,1.75,0,'#5e554c');
   const off=st?st.dist%1.3:0;
   for(let z=-off-1;z<FAR;z+=1.3){for(const l of[-1,0,1])quad(P(l-.42,0,z),P(l+.42,0,z),P(l+.42,0,z+.28),P(l-.42,0,z+.28),'#3e352e')}
+  if(HQ&&!LOD&&st)gravel(off);
   ctx.globalAlpha=1;ctx.strokeStyle='#c9ced4';
   ctx.lineWidth=Math.max(1.5,U*.025);ctx.lineJoin='round';for(const l of[-1,0,1])for(const r of[-.28,.28]){ctx.beginPath();for(let i=2;i<ZS.length;i++){const a=P(l+r,0,ZS[i]);i===2?ctx.moveTo(a[0],a[1]):ctx.lineTo(a[0],a[1])}ctx.stroke()}
   roofSea();farCity();
   if(!st)return;
+  if(HQ&&LOD<2)hqShadows();
   const items=[];
   const sk=o=>{const e=o.z+o.d;return o.z<.1&&e>.1?.2:Math.max(o.z,CL)};
   for(const b of st.bld)items.push({fz:Math.max(b.z,CL),z:b.z+b.d+.01,e:b.z+b.d,f:()=>drawBld(b)});
@@ -638,15 +660,44 @@ function drawScene(){
   // Münzen unter/über einem Büroboden ausblenden, wenn man auf der anderen Seite des Bodens ist
   const offs=st.obs.filter(o=>o.t==='office'),pY=st.p.y,hidC=c=>offs.some(o=>c.z>=o.z&&c.z<=o.z+o.d&&(c.y<2.2?pY>=1.9:pY<1.9&&o.z<0&&o.z+o.d>0));
   for(const c of st.coinsL)if(!hidC(c))items.push({z:ck(c),f:()=>{const k=c.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+c.z));box(c.x,c.y,c.z,Math.max(.06,s),.32*k,.08*k,c.big?'#ffd84a':'#ffc21a')}});
-  for(const q of st.pf||[])if(q.z>CL)items.push({z:q.z,f:()=>{const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,q.life*.9)*Math.min(1,Math.max(0,(q.z+.3)/1.4));if(ctx.globalAlpha<.02)return;blob(q.x,q.y,q.z,q.r*(q.m>1?1.8-q.life*.5:1),'#f4f7f8');ctx.globalAlpha=ga}});
+  for(const q of st.pf||[])if(q.z>CL)items.push({z:q.z,f:()=>{const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,q.life*.9)*Math.min(1,Math.max(0,(q.z+.3)/1.4));if(ctx.globalAlpha<.02)return;blob(q.x,q.y,q.z,q.r*(q.m>1?1.8-q.life*.5:1),q.c||'#f4f7f8');ctx.globalAlpha=ga}});
   items.push({z:.1,f:drawPlayer});
   items.sort((a,b)=>b.z-a.z);
-  for(const it of items){if((it.e??it.z)<CL)continue;ctx.globalAlpha=1;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45)/45));it.f()}
+  for(const it of items){if((it.e??it.z)<CL)continue;ctx.globalAlpha=1;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));it.f()}
   FOGK=0;ctx.globalAlpha=1;
   ctx.lineCap='butt';
   for(const q of st.sp){if(q.z<CL)continue;const a=P(q.x,q.y,q.z),b=P(q.x-q.vx*.04,q.y-q.vy*.04,q.z-q.vz*.04);ctx.strokeStyle=`rgba(255,${190+(q.life*120|0)},80,${Math.min(1,q.life*4)})`;ctx.lineWidth=Math.max(1.5,U*.02*D/(q.z+D));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
+  if(HQ&&!LOD&&running&&!paused)speedLines();
   if(st.flash>0){ctx.fillStyle=`rgba(255,255,255,${st.flash*1.6})`;ctx.fillRect(0,0,W,H)}
 }
+// ===== Grafik+ =====
+function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
+// Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
+function gravel(off){const b0=Math.round((st.dist-off)/1.3);ctx.globalAlpha=1;ctx.fillStyle='#71675b';ctx.beginPath();
+  for(let i=0;i<GRAVEL_TIES;i++){const z=i*1.3-off-.35;for(let l=-1;l<=1;l++)for(let j=0;j<3;j++){const r=hsh((b0+i)*31+l*7+j*3),x=l+(r-.5)*.72,zz=z+(hsh((b0+i)*17+j+l*5)-.5)*.6,w=.04+r*.04;
+    poly([P(x-w,0,zz),P(x+w,0,zz),P(x+w,0,zz+w),P(x-w,0,zz+w)])}}ctx.fill()}
+// Schatten: Häuser rechts werfen ein Band auf den Gehweg, Hindernisse einen schrägen Schatten auf den Boden. Ein Zeichenaufruf
+function hqShadows(){const far=SHADOW_DIST*DX;ctx.globalAlpha=1;
+  strip(-1.75,-1.58,.002,'rgba(0,0,0,.16)');strip(1.58,1.75,.002,'rgba(0,0,0,.16)');strip(-2.6,-2.45,.252,'rgba(0,0,0,.14)'); // dunkle Kanten an Bahnsteig und Hauswand
+  ctx.fillStyle=SHADOW_COL;ctx.beginPath();
+  for(const b of st.bld){if(b.x<0)continue;const z0=Math.max(b.z,CL),z1=b.z+b.d;if(z1<=z0||z0>far)continue;
+    const xs=b.x-b.w/2,l=Math.min(b.h*-SUN_X,.85),sz=Math.max(-.6,b.h*SUN_Z);
+    poly([P(xs,.252,z0),P(xs,.252,z1),P(xs-l,.252,z1+sz),P(xs-l,.252,Math.max(CL,z0+sz))])}
+  for(const o of st.obs){const w=SHW[o.t];if(!w||o.z>far||o.z+o.d<CL)continue;
+    const h=o.top||1,k=Math.min(1,SHADOW_MAX/(h*-SUN_X)),ox=h*SUN_X*k,oz=h*SUN_Z*k,y=Math.abs(o.x)>1.75?.252:.002;
+    const x0=o.x-w/2,x1=o.x+w/2,z0=Math.max(o.z,CL),z1=o.z+o.d,zs=Math.max(CL,z0+oz);
+    if(o.t==='high')poly([P(x0+ox,y,zs),P(x1+ox,y,zs),P(x1+ox,y,z1+oz),P(x0+ox,y,z1+oz)]);       // nur der Balken
+    else poly([P(x1,y,z1),P(x1,y,z0),P(x1+ox,y,zs),P(x0+ox,y,zs),P(x0+ox,y,z1+oz),P(x0,y,z1)])} // Grundfläche + Versatz als Sechseck
+  ctx.fill()}
+// Tempostriche am Bildrand, stärker je schneller
+function speedLines(){const f=((st.speed-START_SPEED)/(MAX_SPEED-START_SPEED)-SPEED_LINES_FROM)/(1-SPEED_LINES_FROM);if(f<=0)return;
+  const R=Math.hypot(W,H)*.6;ctx.globalAlpha=1;ctx.strokeStyle=`rgba(255,255,255,${(Math.min(1,f)*.3).toFixed(2)})`;ctx.lineWidth=Math.max(1,U*.012);ctx.lineCap='butt';ctx.beginPath();
+  for(let i=0;i<14;i++){const a=hsh(i*3.1)*6.283,k=(st.t*2.2+hsh(i*7.7))%1,r0=R*(.55+k*.45),r1=r0+R*.12;
+    const ux=Math.cos(a),uy=Math.sin(a)*.8;ctx.moveTo(cx+ux*r0,hy+uy*r0);ctx.lineTo(cx+ux*r1,hy+uy*r1)}ctx.stroke()}
+// Staub beim Landen
+function dust(p){for(let i=0;i<DUST_N;i++){const a=i/DUST_N*6.283;st.pf.push({x:p.x+Math.cos(a)*.2,y:p.y+.03,z:.12+Math.sin(a)*.15,vx:Math.cos(a)*1.3,vy:.4+Math.random()*.5,r:.07+Math.random()*.05,life:.45+Math.random()*.2,m:0,c:'#c2b9ab'})}}
+// Funken an den Schienen beim Gleiswechsel am Boden
+function railSparks(p){for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()-.5)*.3,y:p.y+.03,z:.1,vx:(Math.random()-.5)*2,vy:.8+Math.random()*1.8,vz:-(1.5+Math.random()*4),life:.15+Math.random()*.2})}
 function wq(xs,y,z,h,d,col){quad(P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d),col)}
 function fq(x,y,z,w,h,col){quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
 let BT=null;
@@ -660,7 +711,7 @@ function drawBld(b){
   if(d<=0)return;
   box(b.x,0,z,b.w,b.h,d,b.c);
   const corn=()=>box(b.x,b.h,z-(cut?0:.08),b.w+.14,.22,d+.16,shade(b.c,-.4));
-  if(b.z>(GLM?[50,32,20]:[32,22,14])[LOD]){corn();return}
+  if(b.z>(GLM?[50,32,20]:[32,22,14])[LOD]*DX){corn();return}
   if(b.kind==='glass'){BT={};const ln=shade(b.c,-.35),hi=shade(b.c,.3);
     for(let y=1.6;y<b.h;y+=1.2)bwq(xs,y,z,.08,d,ln);for(let mz=Math.ceil((z-b.z)/1.1)*1.1+b.z;mz<b.z+b.d;mz+=1.1)bwq(xs,1.2,mz,b.h-1.2,.05,ln);
     bwq(xs,0,z,1.2,d,'#2f3a44');for(let mz=Math.ceil((z-b.z)/2.2)*2.2+b.z+.3;mz<b.z+b.d-.5;mz+=2.2)bwq(xs,.05,mz,1.05,.9,'#cfe2ee');
@@ -681,7 +732,7 @@ function drawBld(b){
   bflush(false);
   if(b.kind==='balk'){const xb=xs,sg=b.x<0?1:-1;for(let yy=2.95;yy<b.h-1;yy+=1.9)for(let bz=b.z+.6;bz<b.z+b.d-1;bz+=2.2){if(bz<z)continue;
     box(xb+sg*.32,yy,bz,.64,.14,1.2,shade(b.c,.18));box(xb+sg*.62,yy+.14,bz,.04,.42,1.2,'#3a3f44')}}
-  if(b.s%3===0&&b.z<(GLM?[42,26,0]:[30,18,0])[LOD]){const xv=xs+(b.x<0?.012:-.012);
+  if(b.s%3===0&&b.z<(GLM?[42,26,0]:[30,18,0])[LOD]*DX){const xv=xs+(b.x<0?.012:-.012);
     if(!b.iv)b.iv=ivyWall(b);
     BT={};for(const l of b.iv){const zz=b.z+l[1];if(zz<z)continue;const q=l[2],y=l[0];bq(IVC[l[3]],P(xv,y+q*.5,zz),P(xv,y+q,zz+q*.6),P(xv,y+q*.5,zz+q*1.2),P(xv,y,zz+q*.6))}bflush(b.z<14)}
 }
@@ -816,7 +867,7 @@ function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(z+D);ctx.fillStyle=col;ctx.begi
 // ===== Deko (Bäume, Bänke, Laternen, Efeu) =====
 function drawDeco(o){
   const x=o.x,z=Math.max(o.z,CL),s=o.s;
-  if(o.k==='ivy'){if(o.z>(GLM?[42,26,0]:[28,16,0])[LOD])return;if(!o.lv)o.lv=ivyGround(o);
+  if(o.k==='ivy'){if(o.z>(GLM?[42,26,0]:[28,16,0])[LOD]*DX)return;if(!o.lv)o.lv=ivyGround(o);
     BT={};for(const l of o.lv){const lz=o.z+l[1];if(lz<CL)continue;const lx=x+l[0],y=Math.abs(lx)>1.75?.26:.012,c=IVC[l[3]];
       const q=l[2];bq(c,P(lx,y,lz+q*.5),P(lx+q*.5,y,lz),P(lx+q,y,lz+q*.5),P(lx+q*.5,y,lz+q));
       if(Math.abs(lx)>1.68&&Math.abs(lx)<1.8)bwq(s*1.749,.02,lz,.22,l[2],c)}
@@ -912,6 +963,7 @@ let lr=0,tk=16.7,odd=0;
 function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
   if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
   if(needResize){needResize=false;resize()}
+  DX=HQ&&!LOD?HQ_DETAIL:1;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
   const t0=performance.now();
 if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*3.5)}draw();if(GLM)ctx.flush();
