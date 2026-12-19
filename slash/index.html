@@ -541,16 +541,16 @@ function onHand(res){
   const fingersStraight=[[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]].every(straight);
   const thumbStraight=straight([1,2,3,4])&&d2(lm[0],lm[4])>d2(lm[0],lm[3])*1.04;
   // Bodenklinge: Messerhand halten und dann schnell zur Seite wischen (waagrecht)
-  track.push([now,lm[9].x,lm[9].y]);while(track.length&&now-track[0][0]>300)track.shift();
+  track.push([now,lm[9].x,lm[9].y]);while(track.length&&now-track[0][0]>400)track.shift();
   // Zeigefinger nach oben, Mittel-, Ring- und kleiner Finger eingerollt, Daumen egal
-  const idxUp=d2(lm[0],lm[8])>d2(lm[0],lm[6])*1.1&&lm[8].y<lm[6].y&&lm[6].y<lm[5].y&&Math.abs(lm[8].x-lm[5].x)<(lm[5].y-lm[8].y)*.7;
-  const restCurled=[[12,10],[16,14],[20,18]].every(([t,j])=>d2(lm[0],lm[t])<d2(lm[0],lm[j])*1.05);
-  if(idxUp&&restCurled&&pr>.4&&!pinched)knifeSeen=now;
-  if(now-knifeSeen<300&&now>noKnifeUntil){
-    let old=track[0];for(const t of track)if(now-t[0]>=130){old=t;}
+  const idxUp=d2(lm[0],lm[8])>d2(lm[0],lm[6])*1.05&&lm[8].y<lm[5].y&&Math.abs(lm[8].x-lm[5].x)<(lm[5].y-lm[8].y)*1.2;
+  const restCurled=[[12,10],[16,14],[20,18]].every(([t,j])=>d2(lm[0],lm[t])<d2(lm[0],lm[j])*1.2)&&d2(lm[0],lm[8])>d2(lm[0],lm[12])*1.25;
+  if(idxUp&&restCurled&&pr>.35&&!pinched)knifeSeen=now;
+  if(now-knifeSeen<600&&now>noKnifeUntil){
+    let old=track[0];for(const t of track)if(now-t[0]>=100){old=t;}
     const dt=(now-old[0])/1000;
     if(dt>.05){const vx=(lm[9].x-old[1])/dt,vy=(lm[9].y-old[2])/dt;
-      if(Math.abs(vx)>1.1&&Math.abs(vx)>2.2*Math.abs(vy)){noKnifeUntil=now+700;doFloor(vx<0?1:-1);gest.textContent='Bodenklinge';return;}}
+      if(Math.abs(vx)>.7&&Math.abs(vx)>1.5*Math.abs(vy)){noKnifeUntil=now+700;doFloor(vx<0?1:-1);gest.textContent='Bodenklinge';return;}}
     if(!pinched){gest.textContent='Zeigefinger, jetzt waagrecht wischen';return;}
   }
   if(!pinched&&pr<.32&&!curled[0]){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
