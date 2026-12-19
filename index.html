@@ -168,27 +168,30 @@ function makeGL(gl,cv){
     if(CC.size>4000)CC.clear();CC.set(s,c);return c}
   function grow(){const N=new Float32Array(V.length*2);N.set(V);V=N}
   function vtx(x,y,c,a){if(n*6+6>V.length)grow();const i=n*6;V[i]=x;V[i+1]=y;V[i+2]=c[0];V[i+3]=c[1];V[i+4]=c[2];V[i+5]=c[3]*a;n++}
+  let PX=new Float32Array(8192),pn=0,SS=new Int32Array(1024),SK=new Uint8Array(1024),sn=0; // Pfadpunkte (x,y), Start je Teilpfad, geschlossen?
+  function pt(x,y){if(2*pn+2>PX.length){const a=new Float32Array(PX.length*2);a.set(PX);PX=a}PX[2*pn]=x;PX[2*pn+1]=y;pn++}
   function tri(a,b,d,c,al){vtx(a[0],a[1],c,al);vtx(b[0],b[1],c,al);vtx(d[0],d[1],c,al)}
   const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,
-    paths:[],cur:null,
+    // Optimierung: Pfade als flache Zahlenlisten (wiederverwendet) statt neuer Objekte/Arrays pro Punkt – weniger Müll, weniger GC-Ruckler
     setTransform(){},save(){},restore(){},clip(){},drawImage(){},
-    beginPath(){this.paths=[];this.cur=null},
-    moveTo(x,y){this.cur={p:[[x,y]],c:false};this.paths.push(this.cur)},
-    lineTo(x,y){if(!this.cur)return this.moveTo(x,y);this.cur.p.push([x,y])},
-    closePath(){if(this.cur)this.cur.c=true},
-    fill(){const c=col(this.fillStyle),a=this.globalAlpha;for(const s of this.paths){const p=s.p;for(let i=1;i+1<p.length;i++)tri(p[0],p[i],p[i+1],c,a)}},
-    // Optimierung: keine Kopie des Pfads und keine Eck-Arrays pro Strich (weniger Müll für den Garbage Collector)
+    beginPath(){pn=0;sn=0;this._c=0},
+    moveTo(x,y){if(sn>=SS.length){const a=new Int32Array(SS.length*2);a.set(SS);SS=a;const b=new Uint8Array(SK.length*2);b.set(SK);SK=b}SS[sn]=pn;SK[sn]=0;sn++;pt(x,y)},
+    lineTo(x,y){if(!sn)return this.moveTo(x,y);pt(x,y)},
+    closePath(){if(sn)SK[sn-1]=1},
+    fill(){const c=col(this.fillStyle),a=this.globalAlpha;
+      for(let k=0;k<sn;k++){const s0=SS[k],e=k+1<sn?SS[k+1]:pn,x0=PX[2*s0],y0=PX[2*s0+1];
+        for(let i=s0+1;i+1<e;i++){vtx(x0,y0,c,a);vtx(PX[2*i],PX[2*i+1],c,a);vtx(PX[2*i+2],PX[2*i+3],c,a)}}},
     stroke(){const c=col(this.strokeStyle),a=this.globalAlpha,w=this.lineWidth/2,cap=this.lineCap;
-      for(const s of this.paths){const p=s.p,m=p.length,N=s.c&&m>2?m:m-1;
-        for(let i=0;i<N;i++){const P0=p[i],P1=p[i+1<m?i+1:0];let x0=P0[0],y0=P0[1],x1=P1[0],y1=P1[1];const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1,nx=-dy/L*w,ny=dx/L*w;
+      for(let k=0;k<sn;k++){const s0=SS[k],e=k+1<sn?SS[k+1]:pn,m=e-s0,N=SK[k]&&m>2?m:m-1;
+        for(let i=0;i<N;i++){const j0=2*(s0+i),j1=2*(s0+(i+1<m?i+1:0));let x0=PX[j0],y0=PX[j0+1],x1=PX[j1],y1=PX[j1+1];const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1,nx=-dy/L*w,ny=dx/L*w;
           if(cap==='square'){const ex=dx/L*w,ey=dy/L*w;x0-=ex;y0-=ey;x1+=ex;y1+=ey}
           vtx(x0+nx,y0+ny,c,a);vtx(x1+nx,y1+ny,c,a);vtx(x1-nx,y1-ny,c,a);vtx(x0+nx,y0+ny,c,a);vtx(x1-nx,y1-ny,c,a);vtx(x0-nx,y0-ny,c,a);
           if(cap==='round'){circ(x0,y0,w,w,c,a);circ(x1,y1,w,w,c,a)}}}},
     fillRect(x,y,w,h){const f=this.fillStyle,a=this.globalAlpha;
       if(f&&f.lin){const ca=f.at(y),cb=f.at(y+h);vtx(x,y,ca,a);vtx(x+w,y,ca,a);vtx(x+w,y+h,cb,a);vtx(x,y,ca,a);vtx(x+w,y+h,cb,a);vtx(x,y+h,cb,a);return}
       const c=col(f);tri([x,y],[x+w,y],[x+w,y+h],c,a);tri([x,y],[x+w,y+h],[x,y+h],c,a)},
-    arc(x,y,r){this.cur={circ:[x,y,r,r]};this.paths.push(this.cur);this.paths.pop();this._c=[x,y,r,r]},
-    ellipse(x,y,rx,ry){this._c=[x,y,rx,ry]},
+    arc(x,y,r){this._c=1;this._cx=x;this._cy=y;this._rx=r;this._ry=r},
+    ellipse(x,y,rx,ry){this._c=1;this._cx=x;this._cy=y;this._rx=rx;this._ry=ry},
     createLinearGradient(x0,y0,x1,y1){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
       let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}},
     createRadialGradient(){return{addColorStop(){}}},
@@ -197,8 +200,7 @@ function makeGL(gl,cv){
   // Kreis: Sinus/Kosinus je Feinheit nur einmal berechnen, Ecken direkt in den Puffer (Optimierung)
   const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
   function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
-  const f0=o.fill;o.fill=function(){if(this._c){const[x,y,rx,ry]=this._c;this._c=null;circ(x,y,rx,ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
-  const b0=o.beginPath;o.beginPath=function(){this._c=null;b0.call(this)};
+  const f0=o.fill;o.fill=function(){if(this._c){this._c=0;circ(this._cx,this._cy,this._rx,this._ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
   return o}
 // ===== Setup: Canvas, GPU/CPU-Auswahl =====
 const cv=document.getElementById('c');let ctx,GLM=false;
@@ -216,7 +218,10 @@ let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.obser
 let camY=0;
 // ===== Kamera & Projektion (3D -> Bildschirm) =====
 let CV=0;
-function P(x,y,z){const s=D/(z+D),zz=z>0?z:0;return[cx+(x+CV*zz*zz)*U*s,hy+(gy-hy)*s-(y-camY)*U*s]}
+// Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
+// Folge: ein Ergebnis von P nur kurz benutzen, nie über Bilder hinweg speichern (nach 8192 weiteren Aufrufen wird es überschrieben).
+const PR=[];for(let i=0;i<8192;i++)PR.push([0,0]);let pri=0;
+function P(x,y,z){const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
 const ZS=[-4.3,-2,-1,0,2,4,7,10,14,19,25,32,40,50,62,80,105,140,185];
 const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
 function hsh(n){const v=Math.sin(n*127.1)*43758.5453;return v-Math.floor(v)}
@@ -488,7 +493,7 @@ cv.addEventListener('pointermove',swipeCheck);
 cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
 cv.addEventListener('pointerup',e=>{swipeCheck(e);tp.delete(e.pointerId)});
 
-function begin(dev){reset();st.dev=!!dev;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.()}
+function begin(dev){reset();st.dev=!!dev;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.();draw();if(GLM)ctx.flush()} // einmal vorab zeichnen: die teuren ersten Bilder (neue Farben, neue Objekte) passieren, bevor man losläuft
 function toMenu(){running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;devUI(false);hold=false;$('start').hidden=false;showBest()}
 let paused=false;
 function setPause(v){paused=v;$('paused').hidden=!v;if(!v)lt=performance.now()}
