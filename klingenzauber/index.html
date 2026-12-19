@@ -21,6 +21,7 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-
 #hp i{background:#cfc6b2}
 #mana i{background:var(--gold)}
 #cd i{background:#f08a3a}
+#cd2 i{background:#d9d2c0}
 #score{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));text-align:right;font-family:"IM Fell English SC",Georgia,serif;font-size:28px;line-height:1.1;pointer-events:none}
 #score small{display:block;font:14px "Alegreya Sans",sans-serif;color:var(--muted)}
 #cam{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));width:176px;aspect-ratio:4/3;border-radius:6px;overflow:hidden;background:var(--deep);pointer-events:none}
@@ -58,7 +59,8 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
 <div id="hud">
   <span>Turm</span><div class="bar" id="hp"><i></i></div>
   <span>Mana</span><div class="bar" id="mana"><i></i></div>
-  <span id="cdLbl">Faust bereit</span><div class="bar" id="cd"><i></i></div>
+  <span id="cdLbl">Klingensturm bereit</span><div class="bar" id="cd"><i></i></div>
+  <span id="cd2Lbl">Bodenklinge bereit</span><div class="bar" id="cd2"><i></i></div>
 </div>
 <div id="score">0<small>Welle 1</small></div>
 
@@ -75,7 +77,8 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <h1>Klingenzauber</h1>
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
-    <p>Wenn es eng wird, ball die Hand zur Faust. Eine Druckwelle rollt übers Feld und schleudert Roboter und Drohnen weg. Die schweren Mechs halten sie aus und rutschen nur ein Stück zurück. Danach braucht die Faust 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
+    <p>Wenn es eng wird, ball die Hand zur Faust und reiß sie dann auf, wie eine Explosion. Das ist der Klingensturm: Eine Druckwelle rollt übers Feld und schleudert Roboter und Drohnen weg. Die schweren Mechs halten sie aus und rutschen nur ein Stück zurück. Danach braucht er 10 Sekunden, bis sie wieder geht. Am PC geht das auch mit der Taste F.</p>
+    <p>Halt die Hand gerade wie ein Messer, alle Finger gestreckt und eng zusammen, am besten halb schräg zur Kamera. Dann fährt die Bodenklinge knapp über der Straße durchs ganze Feld und schneidet Roboter und Mechs an den Beinen durch. Auch sie braucht 10 Sekunden zum Nachladen. Am PC: Taste G.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -255,7 +258,7 @@ addEventListener('resize',resize);resize();
 
 /* ---------- Spielzustand ---------- */
 let enemies=[],pieces=[],fx=[],queue=[],state='menu';
-const BLAST_CD=10;let blastCd=0,slow=0,shake=0,blast=null,RDT=0;
+const BLAST_CD=10,FLOOR_CD=10;let floorCd=0,floor=null,blastCd=0,slow=0,shake=0,blast=null,RDT=0;
 let wall=100,mana=100,score=0,wave=0,spawnT=0,gapT=0;
 let stroke=null;const cur={x:-99,y:-99,vis:false,down:false};
 
@@ -273,7 +276,7 @@ function startWave(n){
   queue=list;spawnT=1;
   addText(VW/2,VH*.3,'Welle '+n,'#efe6d4',38);
 }
-function newGame(){blastCd=0;slow=0;shake=0;blast=null;document.getElementById('ctrl').hidden=false;enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
+function newGame(){floorCd=0;floor=null;blastCd=0;slow=0;shake=0;blast=null;document.getElementById('ctrl').hidden=false;enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
 
 /* ---------- Schneiden ---------- */
 function cut(b,A,B,push){
@@ -326,10 +329,17 @@ function doCut(A,B){
 
 function doBlast(){
   if(state!=='play')return;
-  if(blastCd>0){addText(VW/2,VH*.4,'Faust lädt noch '+Math.ceil(blastCd)+' s','#c9b9a0',24);return;}
+  if(blastCd>0){addText(VW/2,VH*.4,'Klingensturm lädt noch '+Math.ceil(blastCd)+' s','#c9b9a0',24);return;}
   blastCd=BLAST_CD;
   for(const b of enemies)b.doomed=true;
   blast={x:VW/2,y:VH*.45,r:0,charge:.7};
+}
+
+function doFloor(){
+  if(state!=='play')return;
+  if(floorCd>0){addText(VW/2,VH*.4,'Bodenklinge lädt noch '+Math.ceil(floorCd)+' s','#c9b9a0',24);return;}
+  floorCd=FLOOR_CD;floor={x:WALLX,y:G-30};shake=Math.max(shake,.2);
+  addText(VW/2,VH*.22,'Bodenklinge','#efe6d4',44);
 }
 
 /* ---------- Striche ---------- */
@@ -397,6 +407,17 @@ function update(dt){
       q.vx=dx/d*R(700,950);q.vy=dy/d*R(300,500)-R(450,650);q.va=R(8,14)*Math.sign(dx||1);q.life=3.5;q.hot=.3;addPieces([q]);}}
     if(blast.r>VW*1.1)blast=null;
   }
+  if(floor){
+    const nx=floor.x+2600*RDT,A=[floor.x-60,floor.y],B=[nx+60,floor.y];
+    for(const b of enemies.slice()){if(b.type!=='drone'&&b.x>=floor.x-b.sw/2&&b.x<nx+b.sw/2){
+      const r=cut(b,[b.x-400,floor.y],[b.x+400,floor.y],90);
+      if(r){enemies.splice(enemies.indexOf(b),1);score+=PTS[b.type];
+        const top=r[0].y<r[1].y?r[0]:r[1],bot=top===r[0]?r[1]:r[0];
+        top.vx=R(-60,60);top.vy=-R(120,220);top.va=R(-2.5,2.5);bot.vx=0;bot.vy=0;bot.va=0;
+        if(b.type==='mech')r.forEach(p=>{p.big=true;p.life=5;});
+        addPieces(r);sparks([b.x-b.sw/2,floor.y],[b.x+b.sw/2,floor.y],8,'#f6e2b0');}}}
+    floor.x=nx;if(floor.x>VW+80)floor=null;
+  }
   const robots=enemies.filter(e=>e.type==='robot');
   for(let i=pieces.length-1;i>=0;i--){
     const p=pieces[i];
@@ -439,6 +460,8 @@ function draw(){
   for(const b of enemies)if(b.type==='mech')drawBody(b,1);
   for(const b of enemies)if(b.type!=='mech')drawBody(b,1);
   for(const p of pieces)drawBody(p,Math.min(1,p.life));
+  if(floor){ctx.lineCap='round';ctx.strokeStyle='rgba(232,180,74,.55)';ctx.lineWidth=10;ctx.beginPath();ctx.moveTo(WALLX,floor.y);ctx.lineTo(floor.x,floor.y);ctx.stroke();
+    ctx.strokeStyle='#fff6de';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#fffaf0';ctx.beginPath();ctx.arc(floor.x,floor.y,7,0,7);ctx.fill();}
   if(blast&&blast.charge>0){const k=1-blast.charge/.7;
     ctx.fillStyle='rgba(17,21,30,'+.35*k+')';ctx.fillRect(0,-offY/scale,VW,VH+2*offY/scale);
     ctx.fillStyle='rgba(255,250,240,.25)';ctx.beginPath();ctx.arc(blast.x,blast.y,10+30*k,0,7);ctx.fill();
@@ -461,11 +484,12 @@ function draw(){
 const hpI=document.querySelector('#hp i'),manaI=document.querySelector('#mana i'),scoreEl=document.getElementById('score');
 let lastHud='';
 const cdI=document.querySelector('#cd i'),cdLbl=document.getElementById('cdLbl');let lastCd='';
-function hud(){const c=blastCd>0?'Faust lädt, '+Math.ceil(blastCd)+' s':'Faust bereit';if(c!==lastCd){lastCd=c;cdLbl.textContent=c;}cdI.style.width=(100-blastCd/BLAST_CD*100)+'%';hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
+const cd2I=document.querySelector('#cd2 i'),cd2Lbl=document.getElementById('cd2Lbl');let lastCd2='';
+function hud(){const c2=floorCd>0?'Bodenklinge lädt, '+Math.ceil(floorCd)+' s':'Bodenklinge bereit';if(c2!==lastCd2){lastCd2=c2;cd2Lbl.textContent=c2;}cd2I.style.width=(100-floorCd/FLOOR_CD*100)+'%';const c=blastCd>0?'Klingensturm lädt, '+Math.ceil(blastCd)+' s':'Klingensturm bereit';if(c!==lastCd){lastCd=c;cdLbl.textContent=c;}cdI.style.width=(100-blastCd/BLAST_CD*100)+'%';hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
   const h=score+'|'+wave;if(h!==lastHud){lastHud=h;scoreEl.firstChild.textContent=score;scoreEl.lastChild.textContent='Welle '+Math.max(1,wave);}}
 let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
-  if(state==='play'){blastCd=Math.max(0,blastCd-dt);slow=Math.max(0,slow-dt);shake=Math.max(0,shake-dt);}
+  if(state==='play'){floorCd=Math.max(0,floorCd-dt);blastCd=Math.max(0,blastCd-dt);slow=Math.max(0,slow-dt);shake=Math.max(0,shake-dt);}
   RDT=state==='play'?dt:0;
   if(state!=='pause')update(dt*(blast&&blast.charge>0?.06:slow>0?.3+.7*(1-slow/.9)**2:1));draw();hud();requestAnimationFrame(loop);}
 requestAnimationFrame(loop);
@@ -482,7 +506,7 @@ function up(){if(cur.down&&!pinched){cur.down=false;strokeEnd();}}
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 
 /* ---------- Handerkennung ---------- */
-let camOn=false,hands=null,busy=false,pinched=false,relCount=0,fistSince=0,fistUsed=false;
+let camOn=false,hands=null,busy=false,pinched=false,relCount=0,fistSince=0,fistArmed=0,noKnifeUntil=0,knifeSince=0,knifeUsed=false;
 const video=document.getElementById('vid'),lc=document.getElementById('lmk').getContext('2d'),gest=document.getElementById('gest');
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Handerkennung konnte nicht geladen werden.'));document.head.appendChild(s);});}
 const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -504,8 +528,16 @@ function onHand(res){
   const now=performance.now();cur.x=fx1(tx,now);cur.y=fy1(ty,now);cur.vis=true;
   const curled=[[8,6],[12,10],[16,14],[20,18]].map(([t,j])=>d2(lm[0],lm[t])<d2(lm[0],lm[j]));
   const fist=curled.every(Boolean);
-  if(fist&&!pinched){if(!fistSince)fistSince=now;if(!fistUsed&&now-fistSince>350){fistUsed=true;doBlast();}gest.textContent='Faust';return;}
-  fistSince=0;if(!fist)fistUsed=false;
+  // Klingensturm: erst Faust ballen, dann Hand aufreißen
+  if(fist&&!pinched){if(!fistSince)fistSince=now;if(now-fistSince>200)fistArmed=now;gest.textContent=fistArmed?'Faust, jetzt öffnen':'Faust';return;}
+  fistSince=0;
+  const opened=[[8,6],[12,10],[16,14],[20,18]].every(([t,j])=>d2(lm[0],lm[t])>d2(lm[0],lm[j])*1.1);
+  if(fistArmed){if(opened){fistArmed=0;noKnifeUntil=now+800;doBlast();gest.textContent='Klingensturm';return;}if(now-fistArmed>1200)fistArmed=0;}
+  // Messerhand: alle vier Finger gestreckt und eng beieinander, Daumen nicht am Zeigefinger
+  const ext=[[8,6],[12,10],[16,14],[20,18]].every(([t,j])=>d2(lm[0],lm[t])>d2(lm[0],lm[j])*1.1);
+  const tight=d2(lm[8],lm[20])/size<.55&&d2(lm[8],lm[12])/size<.3&&d2(lm[12],lm[16])/size<.3&&d2(lm[16],lm[20])/size<.3;
+  if(ext&&tight&&pr>.5&&!pinched&&now>noKnifeUntil){if(!knifeSince)knifeSince=now;if(!knifeUsed&&now-knifeSince>300){knifeUsed=true;doFloor();}gest.textContent='Messerhand';return;}
+  knifeSince=0;if(!(ext&&tight))knifeUsed=false;
   if(!pinched&&pr<.32&&!curled[0]){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
   else if(pinched){if(pr>.5){relCount++;if(relCount>=3){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;if(pr<.4)strokeAdd(cur.x,cur.y);}}
   gest.textContent=pinched?'Klinge zieht':'Hand erkannt';
@@ -540,7 +572,7 @@ function setPause(on){if(on&&state==='play'){state='pause';stroke=null;cur.down=
 document.getElementById('pauseBtn').addEventListener('click',()=>setPause(true));
 document.getElementById('resumeBtn').addEventListener('click',()=>setPause(false));
 document.getElementById('restartBtn').addEventListener('click',()=>{document.getElementById('pause').hidden=true;newGame();});
-addEventListener('keydown',e=>{if(e.code==='KeyF'){doBlast();return;}if(e.code==='Space'||e.code==='KeyP'||e.code==='Escape'){e.preventDefault();setPause(state==='play');}});
+addEventListener('keydown',e=>{if(e.code==='KeyF'){doBlast();return;}if(e.code==='KeyG'){doFloor();return;}if(e.code==='Space'||e.code==='KeyP'||e.code==='Escape'){e.preventDefault();setPause(state==='play');}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)setPause(true);});
 document.getElementById('mouseBtn').addEventListener('click',()=>{goLandscape();document.getElementById('start').hidden=true;newGame();});
 document.getElementById('againBtn').addEventListener('click',()=>{document.getElementById('over').hidden=true;newGame();});
