@@ -169,6 +169,7 @@ SPR.mech=spr(100,212,c=>{
   c.strokeStyle='#3a3d44';c.lineWidth=2;c.beginPath();c.moveTo(62,12);c.lineTo(66,0);c.stroke();
 });
 const PTS={robot:10,drone:15,mech:40};
+const SIZE={robot:1.5,drone:1.6,mech:1.15};
 
 /* ---------- Hintergrund ---------- */
 function makeBg(){
@@ -239,7 +240,7 @@ let wall=100,mana=100,score=0,wave=0,spawnT=0,gapT=0;
 let stroke=null;const cur={x:-99,y:-99,vis:false,down:false};
 
 function mkEnemy(type){
-  const S=SPR[type],e={type,sprite:S.c,sw:S.w,sh:S.h,ox:-S.w/2,oy:-S.h/2,poly:S.poly,x:VW+S.w/2+10,y:G-S.h/2,rot:0,vx:0,vy:0,va:0,t:R(0,6),bob:0};
+  const S=SPR[type],k=SIZE[type],w=S.w*k,h=S.h*k,e={type,sprite:S.c,sw:w,sh:h,ox:-w/2,oy:-h/2,poly:S.poly.map(p=>[p[0]*k,p[1]*k]),x:VW+w/2+10,y:G-h/2,rot:0,vx:0,vy:0,va:0,t:R(0,6),bob:0};
   if(type==='drone'){e.y=R(G-330,G-170);e.baseY=e.y;}
   return e;
 }
@@ -342,8 +343,8 @@ function update(dt){
     if(maxY>G+6){p.y-=maxY-G-6;if(p.vy>0)p.vy*=-.22;p.vx*=.82;p.va*=.6;if(Math.abs(p.vy)<30)p.vy=0;}
     if(p.big&&p.vy>140){
       const hw=Math.sqrt(p.area)*.6;
-      for(const k of robots){if(enemies.includes(k)&&Math.abs(k.x-p.x)<hw+12&&p.y>k.y-90&&p.y<k.y+20){
-        enemies.splice(enemies.indexOf(k),1);explode(k,p.x,k.y-30,200);score+=15;addText(k.x,k.y-50,'Erschlagen +15','#e8b44a',22);}}
+      for(const k of robots){if(enemies.includes(k)&&Math.abs(k.x-p.x)<hw+12&&p.y>k.y-k.sh*.9&&p.y<k.y+k.sh*.4){
+        enemies.splice(enemies.indexOf(k),1);explode(k,p.x,k.y-k.sh*.4,200);score+=15;addText(k.x,k.y-50,'Erschlagen +15','#e8b44a',22);}}
     }
     if(p.life<=0||p.x<-200||p.x>VW+300)pieces.splice(i,1);
   }
@@ -410,19 +411,24 @@ let camOn=false,hands=null,busy=false,pinched=false,relCount=0;
 const video=document.getElementById('vid'),lc=document.getElementById('lmk').getContext('2d'),gest=document.getElementById('gest');
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Handerkennung konnte nicht geladen werden.'));document.head.appendChild(s);});}
 const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+// One-Euro-Filter: langsame Bewegung stark geglättet, schnelle Bewegung kommt ohne Verzögerung durch
+function OneEuro(minCut,beta){let xp=null,dxp=0,tp=0;const al=(c,dt)=>{const r=2*Math.PI*c*dt;return r/(r+1);};
+  const f=(x,t)=>{if(xp===null){xp=x;tp=t;return x;}const dt=Math.max(.001,(t-tp)/1000);tp=t;dxp+=al(1,dt)*((x-xp)/dt-dxp);xp+=al(minCut+beta*Math.abs(dxp),dt)*(x-xp);return xp;};
+  f.reset=()=>{xp=null;dxp=0;};return f;}
+const fx1=OneEuro(1,.012),fy1=OneEuro(1,.012);let prSm=null;
 const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 function onHand(res){
   lc.clearRect(0,0,320,240);
   const lm=res.multiHandLandmarks&&res.multiHandLandmarks[0];
-  if(!lm){gest.textContent='Keine Hand im Bild';cur.vis=false;if(pinched){pinched=false;cur.down=false;strokeEnd();}return;}
+  if(!lm){gest.textContent='Keine Hand im Bild';cur.vis=false;fx1.reset();fy1.reset();prSm=null;if(pinched){pinched=false;cur.down=false;strokeEnd();}return;}
   lc.strokeStyle='#e8b44a';lc.lineWidth=2;lc.beginPath();
   for(const [a,b] of BONES){lc.moveTo(lm[a].x*320,lm[a].y*240);lc.lineTo(lm[b].x*320,lm[b].y*240);}lc.stroke();
-  const size=d2(lm[0],lm[9])||.1,pr=d2(lm[4],lm[8])/size;
+  const size=d2(lm[0],lm[9])||.1,prRaw=d2(lm[4],lm[8])/size;prSm=prSm===null?prRaw:prSm+(prRaw-prSm)*.5;const pr=prSm;
   const mx=1-(lm[4].x+lm[8].x)/2,my=(lm[4].y+lm[8].y)/2;
   const tx=Math.max(0,Math.min(1,(mx-.12)/.76))*VW,ty=Math.max(0,Math.min(1,(my-.1)/.72))*VH;
-  if(!cur.vis){cur.x=tx;cur.y=ty;}cur.x+=(tx-cur.x)*.55;cur.y+=(ty-cur.y)*.55;cur.vis=true;
-  if(!pinched&&pr<.3){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
-  else if(pinched){if(pr>.42){relCount++;if(relCount>=2){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;strokeAdd(cur.x,cur.y);}}
+  const now=performance.now();cur.x=fx1(tx,now);cur.y=fy1(ty,now);cur.vis=true;
+  if(!pinched&&pr<.32){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
+  else if(pinched){if(pr>.5){relCount++;if(relCount>=3){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;strokeAdd(cur.x,cur.y);}}
   gest.textContent=pinched?'Klinge zieht':'Hand erkannt';
 }
 async function pump(){
