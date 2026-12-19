@@ -28,6 +28,9 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-
 @media(max-width:900px),(max-height:500px){#cam{width:116px}#score{font-size:22px}#hud{width:min(170px,40vw);font-size:12px}}
 #turn{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:24px;background:var(--bg);font-size:20px;z-index:5}
 @media(orientation:portrait) and (max-width:700px){#turn{display:grid}}
+#ctrl{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));display:flex;gap:8px}
+.small{background:rgba(17,21,30,.7);color:var(--ink);border:1px solid #4a5163;padding:8px 14px;font-size:15px}
+.small:hover{border-color:var(--gold)}
 #gest{position:absolute;left:0;right:0;bottom:0;padding:3px 8px;font-size:13px;background:rgba(17,21,30,.75)}
 .screen{position:fixed;inset:0;display:grid;place-items:center;background:rgba(17,21,30,.8);padding:16px;overflow:auto}
 .box{max-width:540px;width:100%;background:var(--panel);padding:clamp(20px,4vw,32px);border-radius:8px}
@@ -53,9 +56,11 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
 
 <div id="hud">
   <span>Turm</span><div class="bar" id="hp"><i></i></div>
-  <span>Mana</span><div class="bar" id="mana"><i></i></div>
+  <span id="manaLbl">Mana</span><div class="bar" id="mana"><i></i></div>
 </div>
 <div id="score">0<small>Welle 1</small></div>
+
+<div id="ctrl" hidden><button class="small" id="pauseBtn">Pause</button></div>
 
 <div id="cam" hidden>
   <video id="vid" playsinline muted></video>
@@ -68,6 +73,7 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
     <h1>Klingenzauber</h1>
     <p>Mitten in der Stadt steht noch ein alter Steinturm, und oben drauf stehst du mit Stab und Hut. Roboter, Drohnen und Mechs wollen ihn abreißen.</p>
     <p>Halte Daumen und Zeigefinger zusammen, als hättest du einen Stift in der Hand, und zieh einen Strich in die Luft. Sobald du loslässt, schneidet die Klinge alles entlang der Linie durch. Fallende Mech-Hälften erschlagen die Roboter darunter, und mehrere Treffer mit einem Schnitt zählen mehrfach.</p>
+    <p>Ist das Mana ganz voll, ball die Hand kurz zur Faust. Dann explodiert alles auf dem Feld, und das Mana ist leer. Am PC geht das auch mit der Taste F.</p>
     <p class="hint">Am Handy: quer an etwas anlehnen, Frontkamera zu dir, Hand etwa 40 bis 60 cm davor. Ohne Kamera geht es mit Maus oder Finger.</p>
     <div class="row">
       <button class="primary" id="camBtn">Kamera starten</button>
@@ -78,6 +84,17 @@ button:focus-visible{outline:3px solid #f6e2b0;outline-offset:2px}
 </div>
 
 <div id="turn"><p>Dreh dein Handy quer.<br><span class="hint">Am besten an etwas anlehnen, sodass die Frontkamera deine Hand sieht.</span></p></div>
+
+<div class="screen" id="pause" hidden>
+  <div class="box">
+    <h2>Pause</h2>
+    <p class="hint">Die Gegner warten, bis du weitermachst. Leertaste oder P geht auch.</p>
+    <div class="row">
+      <button class="primary" id="resumeBtn">Weiterspielen</button>
+      <button class="link" id="restartBtn">Neu starten</button>
+    </div>
+  </div>
+</div>
 
 <div class="screen" id="over" hidden>
   <div class="box">
@@ -253,7 +270,7 @@ function startWave(n){
   queue=list;spawnT=1;
   addText(VW/2,VH*.3,'Welle '+n,'#efe6d4',38);
 }
-function newGame(){enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
+function newGame(){document.getElementById('ctrl').hidden=false;enemies=[];pieces=[];fx=[];wall=100;mana=100;score=0;gapT=0;state='play';startWave(1);}
 
 /* ---------- Schneiden ---------- */
 function cut(b,A,B,push){
@@ -304,15 +321,41 @@ function doCut(A,B){
     addText((A[0]+B[0])/2,(A[1]+B[1])/2-20,hits>1?hits+' auf einen Streich':'+'+pts,hits>1?'#e8b44a':'#f6e2b0',hits>1?30:22);}
 }
 
+function doBlast(){
+  if(state!=='play')return;
+  if(mana<99.5){addText(VW/2,VH*.4,'Mana muss voll sein','#c9b9a0',24);return;}
+  mana=0;fx.push({k:'flash',life:.5,max:.5});
+  let pts=0;const n=enemies.length;
+  for(const b of enemies.slice()){explode(b,b.x,G+40,380);pts+=PTS[b.type];}
+  enemies=[];score+=pts;
+  addText(VW/2,VH*.4,n?'Alles weg, +'+pts:'Leeres Feld','#e8b44a',36);
+}
+
 /* ---------- Striche ---------- */
 function strokeStart(x,y){if(state!=='play')return;stroke=[[x,y]];}
 function strokeAdd(x,y){if(!stroke)return;const l=stroke[stroke.length-1];if(Math.hypot(x-l[0],y-l[1])>5)stroke.push([x,y]);}
 function strokeEnd(){
   const s=stroke;stroke=null;if(!s||s.length<2||state!=='play')return;
-  const last=s[s.length-1];
-  if(dist(s[0],last)<45)return;
-  if(mana<12){addText(last[0],last[1],'Zu wenig Mana','#c9b9a0',20);return;}
-  mana-=12;doCut(s[0],last);
+  if(s.length>=5){
+    // Haken am Ende abschneiden: Punkte, die deutlich von der Hauptrichtung abknicken, fliegen raus
+    let L=0;for(let i=1;i<s.length;i++)L+=dist(s[i],s[i-1]);
+    let acc=0,k=1;for(;k<s.length-1;k++){acc+=dist(s[k],s[k-1]);if(acc>L*.6)break;}
+    const mdx=s[k][0]-s[0][0],mdy=s[k][1]-s[0][1],ml=Math.hypot(mdx,mdy)||1;
+    while(s.length>4){const p=s[s.length-1],q=s[s.length-2],dx=p[0]-q[0],dy=p[1]-q[1],l=Math.hypot(dx,dy)||1;
+      if((dx*mdx+dy*mdy)/(l*ml)<Math.cos(.55))s.pop();else break;}
+  }
+  let A=s[0],B=s[s.length-1];
+  if(s.length>=4){
+    // Gerade durch alle Punkte legen: ein kleiner Haken am Ende verzieht den Schnitt kaum noch
+    let mx=0,my=0;for(const p of s){mx+=p[0];my+=p[1];}mx/=s.length;my/=s.length;
+    let xx=0,xy=0,yy=0;for(const p of s){const dx=p[0]-mx,dy=p[1]-my;xx+=dx*dx;xy+=dx*dy;yy+=dy*dy;}
+    const an=.5*Math.atan2(2*xy,xx-yy),ux=Math.cos(an),uy=Math.sin(an);
+    let lo=1e9,hi=-1e9;for(const p of s){const t=(p[0]-mx)*ux+(p[1]-my)*uy;if(t<lo)lo=t;if(t>hi)hi=t;}
+    A=[mx+ux*lo,my+uy*lo];B=[mx+ux*hi,my+uy*hi];
+  }
+  if(dist(A,B)<45)return;
+  if(mana<12){addText(B[0],B[1],'Zu wenig Mana','#c9b9a0',20);return;}
+  mana-=12;doCut(A,B);
 }
 
 /* ---------- Update ---------- */
@@ -380,6 +423,7 @@ function draw(){
     const a=Math.max(0,f.life/f.max);
     if(f.k==='slash'){ctx.lineCap='round';ctx.strokeStyle='rgba(232,180,74,'+a*.6+')';ctx.lineWidth=12*a;ctx.beginPath();ctx.moveTo(f.A[0],f.A[1]);ctx.lineTo(f.B[0],f.B[1]);ctx.stroke();
       ctx.strokeStyle='rgba(255,246,222,'+a+')';ctx.lineWidth=4*a+1;ctx.stroke();}
+    else if(f.k==='flash'){ctx.fillStyle='rgba(255,236,190,'+a*.7+')';ctx.fillRect(0,-offY/scale,VW,VH+2*offY/scale);}
     else if(f.k==='spark'){ctx.strokeStyle=f.col;ctx.globalAlpha=a;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(f.x,f.y);ctx.lineTo(f.x-f.vx*.03,f.y-f.vy*.03);ctx.stroke();ctx.globalAlpha=1;}
     else if(f.k==='text'){ctx.globalAlpha=Math.min(1,a*1.6);ctx.font=f.size+'px "IM Fell English SC",Georgia,serif';ctx.textAlign='center';ctx.fillStyle='#11151e';ctx.fillText(f.s,f.x+1.5,f.y+1.5);ctx.fillStyle=f.col;ctx.fillText(f.s,f.x,f.y);ctx.globalAlpha=1;}
   }
@@ -389,10 +433,11 @@ function draw(){
 }
 const hpI=document.querySelector('#hp i'),manaI=document.querySelector('#mana i'),scoreEl=document.getElementById('score');
 let lastHud='';
-function hud(){hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
+const manaLbl=document.getElementById('manaLbl');let lastFull=null;
+function hud(){const full=mana>=99.5;if(full!==lastFull){lastFull=full;manaLbl.textContent=full?'Mana voll, Faust bereit':'Mana';}hpI.style.width=Math.max(0,wall)+'%';manaI.style.width=mana+'%';
   const h=score+'|'+wave;if(h!==lastHud){lastHud=h;scoreEl.firstChild.textContent=score;scoreEl.lastChild.textContent='Welle '+Math.max(1,wave);}}
 let last=performance.now();
-function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw();hud();requestAnimationFrame(loop);}
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state!=='pause')update(dt);draw();hud();requestAnimationFrame(loop);}
 requestAnimationFrame(loop);
 
 /* ---------- Maus und Touch ---------- */
@@ -407,7 +452,7 @@ function up(){if(cur.down&&!pinched){cur.down=false;strokeEnd();}}
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 
 /* ---------- Handerkennung ---------- */
-let camOn=false,hands=null,busy=false,pinched=false,relCount=0;
+let camOn=false,hands=null,busy=false,pinched=false,relCount=0,fistSince=0,fistUsed=false;
 const video=document.getElementById('vid'),lc=document.getElementById('lmk').getContext('2d'),gest=document.getElementById('gest');
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Handerkennung konnte nicht geladen werden.'));document.head.appendChild(s);});}
 const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -427,8 +472,12 @@ function onHand(res){
   const mx=1-(lm[4].x+lm[8].x)/2,my=(lm[4].y+lm[8].y)/2;
   const tx=Math.max(0,Math.min(1,(mx-.12)/.76))*VW,ty=Math.max(0,Math.min(1,(my-.1)/.72))*VH;
   const now=performance.now();cur.x=fx1(tx,now);cur.y=fy1(ty,now);cur.vis=true;
-  if(!pinched&&pr<.32){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
-  else if(pinched){if(pr>.5){relCount++;if(relCount>=3){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;strokeAdd(cur.x,cur.y);}}
+  const curled=[[8,6],[12,10],[16,14],[20,18]].map(([t,j])=>d2(lm[0],lm[t])<d2(lm[0],lm[j]));
+  const fist=curled.every(Boolean);
+  if(fist&&!pinched){if(!fistSince)fistSince=now;if(!fistUsed&&now-fistSince>350){fistUsed=true;doBlast();}gest.textContent='Faust';return;}
+  fistSince=0;if(!fist)fistUsed=false;
+  if(!pinched&&pr<.32&&!curled[0]){pinched=true;relCount=0;cur.down=true;strokeStart(cur.x,cur.y);}
+  else if(pinched){if(pr>.5){relCount++;if(relCount>=3){pinched=false;cur.down=false;strokeEnd();}}else{relCount=0;if(pr<.4)strokeAdd(cur.x,cur.y);}}
   gest.textContent=pinched?'Klinge zieht':'Hand erkannt';
 }
 async function pump(){
@@ -456,6 +505,13 @@ camBtn.addEventListener('click',async()=>{
   }
 });
 function goLandscape(){if(!MOBILE)return;try{const r=document.documentElement.requestFullscreen?.();if(r)r.then(()=>screen.orientation?.lock?.('landscape')).catch(()=>{});}catch(e){}}
+function setPause(on){if(on&&state==='play'){state='pause';stroke=null;cur.down=false;document.getElementById('pause').hidden=false;}
+  else if(!on&&state==='pause'){state='play';last=performance.now();document.getElementById('pause').hidden=true;}}
+document.getElementById('pauseBtn').addEventListener('click',()=>setPause(true));
+document.getElementById('resumeBtn').addEventListener('click',()=>setPause(false));
+document.getElementById('restartBtn').addEventListener('click',()=>{document.getElementById('pause').hidden=true;newGame();});
+addEventListener('keydown',e=>{if(e.code==='KeyF'){doBlast();return;}if(e.code==='Space'||e.code==='KeyP'||e.code==='Escape'){e.preventDefault();setPause(state==='play');}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)setPause(true);});
 document.getElementById('mouseBtn').addEventListener('click',()=>{goLandscape();document.getElementById('start').hidden=true;newGame();});
 document.getElementById('againBtn').addEventListener('click',()=>{document.getElementById('over').hidden=true;newGame();});
 }
