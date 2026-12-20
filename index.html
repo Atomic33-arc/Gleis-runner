@@ -227,6 +227,7 @@ const cv=document.getElementById('c');let ctx,GLM=false;
 const $=id=>document.getElementById(id);
 let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
 let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
+const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
 const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
 const D=4.6,FAR_N=80,FAR_HQ=125;let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
 function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;hy-=CAM_LIFT*U;CH=(gy-hy)/U}
@@ -742,7 +743,10 @@ function drawScene(){
   if(FX)for(const q of st.pg)if(q.z>CL&&q.z<PIGEON_DIST*DX)itm(q.z,undefined,undefined,11,q);
   if(HQ&&!LOD)wireItems(offs);
   ITS.length=itn;ITS.sort(byZ);
-  for(let i=0;i<itn;i++){const it=ITS[i];if((it.e??it.z)<CL)continue;ctx.globalAlpha=1;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it)}
+  for(let i=0;i<itn;i++){const it=ITS[i];if((it.e??it.z)<CL)continue;
+    // Freiraum um die Kamera: Hindernisse, die auf Kamerahöhe direkt neben/vor der Kamera liegen, blenden weich aus statt ins Bild zu platzen
+    let kf=1;const ko=it.o;if(it.z<CL+KEEP_FADE&&ko&&SIDE_ORD(it.k)&&typeof ko.x==='number'&&Math.abs(ko.x-camX)<KEEP_HW+KEEP_MARGIN&&camY+CH<(ko.top??ko.h??2.3)+KEEP_MARGIN)kf=Math.max(0,(it.z-CL)/KEEP_FADE);
+    if(kf<.03)continue;ctx.globalAlpha=kf;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it)}
   FOGK=0;ctx.globalAlpha=1;
   ctx.lineCap='butt';
   for(const q of st.sp){if(q.z<CL)continue;const a=P(q.x,q.y,q.z),b=P(q.x-q.vx*.04,q.y-q.vy*.04,q.z-q.vz*.04);ctx.strokeStyle=`rgba(255,${190+(q.life*120|0)},80,${Math.min(1,q.life*4)})`;ctx.lineWidth=Math.max(1.5,U*.02*D/(q.z+D));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
