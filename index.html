@@ -540,7 +540,7 @@ function input(a){
 addEventListener('keydown',e=>{
   if(devKey(e))return;
   if((e.key==='Escape'||e.key==='p'||e.key==='P')&&running&&!st.dev){setPause(!paused);return}
-  const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',' ':'u',ArrowDown:'d',s:'d'}[e.key];
+  const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',' ':'u',ArrowDown:'d',s:'d'}[e.key.length===1?e.key.toLowerCase():e.key]; // Großbuchstaben (Feststell- oder Shift-Taste) zählen auch
   if(m){e.preventDefault();if(!(e.key===' '&&running&&st&&st.dev))input(m)} // Entwicklermodus: Leertaste = nur laufen, springen geht mit W oder Pfeil hoch
   if(!running&&(e.key==='Enter'||e.key===' ')){
     if(!$('over').hidden){if(performance.now()-deadAt>300)toStart()}
