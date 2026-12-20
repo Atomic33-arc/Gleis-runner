@@ -36,6 +36,7 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
 .run{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);left:max(16px,env(safe-area-inset-left,0px));margin:0;width:96px;height:96px;padding:0;border-radius:50%;font-size:15px;line-height:1.2;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .god{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 124px);left:max(16px,env(safe-area-inset-left,0px));margin:0;width:96px;min-height:56px;padding:0;border-radius:16px;font-size:14px;line-height:1.2;background:#d6ecfb;box-shadow:0 5px 0 #8fc1e3}
 .rend{bottom:calc(env(safe-area-inset-bottom,0px) + 196px);background:#e8edf2;box-shadow:0 5px 0 #b9c3cc}
+.sect{bottom:calc(env(safe-area-inset-bottom,0px) + 268px)}
 .god.on{background:#7cc8f5;box-shadow:0 5px 0 #3d93c9,0 0 18px #7cc8f5}
 .run.on{background:#ffd84a;transform:scale(.94)}
 .menu{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);right:max(16px,env(safe-area-inset-right,0px));margin:0;min-height:44px;padding:0 18px;font-size:15px;background:rgba(255,255,255,.9)}
@@ -52,6 +53,7 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
   <button class="run" id="run" hidden>Halten<br>= Laufen</button>
   <button class="god" id="god" hidden>God-Mode<br>aus</button>
   <button class="god rend" id="rend" hidden>Grafik:<br>GPU</button>
+  <button class="god rend sect" id="sec" hidden>Sektion:<br>Zufall</button>
   <div class="ov" id="start">
     <div class="card">
       <h1>Gleis-Runner</h1>
@@ -310,7 +312,7 @@ function addDeco(z){
     else if(r<.54)sideProp('bench',s,zz);
     else if(r<.64)sideProp('bin',s,zz)}
 }
-function anchorBld(s,z,d,kind){const w=2.4+Math.random()*1.5,ze=z+d,add=[];
+function anchorBld(s,z,d,kind){kind=kind||BKIND;const w=2.4+Math.random()*1.5,ze=z+d,add=[];
   st.bld=st.bld.filter(b=>{if(Math.sign(b.x)!==s||b.z+b.d<=z||b.z>=ze)return true;const be=b.z+b.d;
     if(be>ze+.8)add.push({...b,z:ze,d:be-ze,tex:null,iv:null});if(b.z<z-.8){b.d=z-b.z;b.tex=null;b.iv=null;return true}return false});
   st.bld.push(...add);const i=s<0?0:1;if(z>st.bEnd[i]+.3){const fw=2+Math.random()*2;st.bld.push({x:s*(2.6+fw/2),z:st.bEnd[i],w:fw,h:4+Math.random()*8,d:z-st.bEnd[i],c:BC[Math.random()*BC.length|0],s:Math.random()*100|0})}st.bEnd[i]=Math.max(st.bEnd[i],ze);
@@ -369,6 +371,49 @@ function mOffice(z,s){const sz=mScaf(s,z,true),oz=sz+8.4,n=2+(Math.random()*2|0)
   rampCoins(s,z);coins(s,sz+.8,sz+7.6,2.55);
   let pl=s,tz=oz;for(let i=0;i<n;i++){pl=mTower(tz,Ls[i],pl,i===n-1);tz+=Ls[i];if(i<n-1){coins(LX(pl),tz-.6,tz+gap+.6,q=>2.6+Math.sin((q-tz+.6)/(gap+1.2)*Math.PI)*.9,1);tz+=gap}}
   return end+3-z}
+// --- Neue Abschnitte: eng, warm, verwinkelt ---
+// BKIND = Bauart der Häuser, die Anbau/Vordach/Gerüst automatisch danebenstellen; FORCE = Abschnitt erzwingen (nur Entwicklermodus)
+let BKIND=null,FORCE=0;
+const STRUNG_X=2.65,STRUNG_DIST=44,STRUNG_DIST_LOD=28,   // Lichterketten/Wäscheleinen: halbe Breite, Zeichenweite (normal / LOD)
+      NEW_FROM=120,NEW_P=.2;                              // neue Abschnitte ab dieser Strecke (m), Anteil an allen Abschnitten
+const strung=(k,x,z,y,extra)=>st.deco.push({k,x,z,d:.3,y,fx:1,seed:Math.random()*99|0,...extra});
+// Hinterhof-Gasse: Balkonhäuser dicht an der Strecke, Wäscheleinen + Lichterketten quer drüber,
+// links/rechts Vordach und Anbau im Wechsel, in der Mitte ein Zickzack (pro Reihe genau eine Spur frei, die wandert)
+function gasse(z,s){
+  const L=Math.max(42,32*K+4),rowD=Math.max(6.2,5.2*K);BKIND='balk';
+  claimSide(-1,z-2,z+L);claimSide(1,z-2,z+L);
+  for(const sd of[-1,1]){let zz=z+(sd===s?0:2.5),n=sd===s?0:1;
+    while(zz<z+L-7){const d=5+(Math.random()*3|0);
+      if(n%2){const rmp=Math.random()<.55,az=mAnnex(sd,zz,d,rmp);if(rmp)coins(sd*SIDE_X,az+.6,az+d-.6,2.6);zz=az+d+1+Math.random()*1.2}
+      else{const cz=mCanopy(sd,zz,d,false);coins(sd*SIDE_X,cz+.6,cz+d-.6,.8);zz=cz+d+1+Math.random()*1.2}
+      n++}}
+  let open=pick([-1,0,1]);
+  for(let i=0,zz=z+4;zz<z+L-8;i++,zz+=rowD){
+    if(i%3===2){for(const l of[-1,0,1])low(l,zz);C(open,1.3,zz+.2)}                       // Sprungreihe: überall Schranken
+    else{for(const l of[-1,0,1]){if(l===open)continue;
+      if(i%3===1)mTrain(l,zz,3.6,false);                                                     // harte Reihe: zwei kurze Züge
+      else{const t=(i+l+2)%4;if(t===0)crate(l,zz);else if(t===1)low(l,zz);else if(t===2)high(l,zz);else bent(l,zz)}}}
+    coins(open,zz-1,zz+rowD*.55,.35,1.5);
+    open=open===0?pick([-1,1]):0}
+  for(let zz=z+1.5,j=0;zz<z+L;zz+=3.6,j++){if(j%3===1)strung('wash',0,zz,2.85+(j%2)*.3);else strung('lights',0,zz,3.4+(j%2)*.25)}
+  BKIND=null;return L}
+// Gerüst-Labyrinth: fünf Spuren, fünf Wege.
+// Spur s + Außen-Gehweg: Gerüst-Tunnel mit Rampe aufs Deck, hinten dicht (Zug + Anbau) -> raus geht's nur durch die Zuglücke in der Mitte
+// Mitte: Zug, Lücke (leuchtet), Rampe aufs Dach; Spur -s: Rutsch-Tunnel, dann Rampe aufs Zugdach; Außen-Gehweg -s: ruhiger Weg unterm Vordach
+function labyrinth(z,s){
+  const gl=Math.max(3.4,2.7*K),L=30+gl;BKIND='balk';
+  claimSide(-1,z-2,z+L);claimSide(1,z-2,z+L);
+  const dS=17+gl,sz=mScaf(s,z+1,true,dS),se=sz+dS;
+  rampCoins(s,z+1);coins(s,sz+1,se-1,2.55,1.4);coins(s,sz+4,sz+dS-4,4.05,1.2);
+  mTrain(s,se+.2,6,false);mAnnex(s,se+.2,6,false);
+  const gz=z+11;mTrain(0,z+3,8,false);mTrain(0,gz+gl,9,true);
+  strung('glow',0,gz,0,{d:gl});coins(0,gz+.5,gz+gl-.4,.4,1.2);rampCoins(0,gz+gl);coins(0,gz+gl+4.8,gz+gl+12,2.55,1.4);
+  const b1=z+4,b2=b1+3.5*K,rz=b2+4*K;
+  high(-s,b1);high(-s,b2);coins(-s,b1+1,b2-1,.4,1.1);mTrain(-s,rz,9,true);rampCoins(-s,rz);coins(-s,rz+4.8,rz+12,2.55,1.4);
+  const cz=mCanopy(-s,z+5,10,false);coins(-s*SIDE_X,cz+.6,cz+9.4,.8);coins(-s*SIDE_X,cz+13,cz+24,.6,1.3);sideProp('bench',-s,z+27);
+  for(const dz of[9,19,27])strung('lights',0,z+dz,4.9);
+  BKIND=null;return L}
+const NEWS=[gasse,labyrinth];
 // --- Abschnitte (feste Muster); jede Funktion gibt die Länge des Abschnitts zurück ---
 const PAT=[
   // Rampe -> Zug -> Gerüst (vom Dach rüber, oben weiter)
@@ -425,7 +470,9 @@ function spawnSide(s,z){const x=s*SIDE_X,r=Math.random();
 // --- Auswahl: am Anfang und ab und zu eine Zufallsreihe, sonst ein Abschnitt ---
 let K=PATTERN_K_MIN;
 function spawnChunk(z){const s=Math.random()<.5?-1:1;K=Math.max(PATTERN_K_MIN,st.speed/START_SPEED*PATTERN_K_GAIN);
+  if(FORCE&&st.dev)return NEWS[FORCE-1](z,s);
   if(st.dist<40||Math.random()<.12){spawnRow(z);return 0}
+  if(st.dist>NEW_FROM&&Math.random()<NEW_P){const g=pick(NEWS.filter(f=>f!==st.lastNew));st.lastNew=g;return g(z,s)}
   return pick(PAT)(z,s)}
 // Zufallsreihe: eine freie Spur bleibt immer offen, max. 2 Züge gleichzeitig
 function spawnRow(z){
@@ -465,9 +512,10 @@ addEventListener('blur',()=>{hold=false});
 // Tastatur: Shift = laufen, Escape = zurück ins Menü. true = Taste erledigt
 function devKey(e){if(e.key==='Shift')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
 // Dev-Knöpfe und -Anzeige ein-/ausblenden
-function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=!show}
+function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=$('sec').hidden=!show;secUI()}
+function secUI(){$('sec').innerHTML='Sektion:<br>'+['Zufall','Gasse','Labyrinth'][FORCE]}
 function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
-$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
+$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('sec').onclick=()=>{FORCE=(FORCE+1)%3;secUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
 // Vorwärtsbewegung: weich zwischen Stehen (0) und Laufen (1)
 const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
 // Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
@@ -563,7 +611,7 @@ function update(dt){
   if(!st.bEnd)st.bEnd=[FAR+5,FAR+5];st.bEnd[0]-=mv;st.bEnd[1]-=mv;for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
   st.side[0]-=mv;st.side[1]-=mv;for(const b of st.blk){b.a-=mv;b.b-=mv}if(st.blk.some(b=>b.b<=-5))st.blk=st.blk.filter(b=>b.b>-5);
   for(let i=0;i<2;i++)while(st.side[i]<FAR-10){const z=Math.max(st.side[i],10);st.side[i]=z+spawnSide(i?1:-1,z)+8+Math.random()*10}
-  if(st.deco.some(o=>o.z+o.d<=-4))st.deco=st.deco.filter(o=>o.z+o.d>-4);let ld=st.deco.reduce((m,b)=>Math.max(m,b.z),0);for(let i=0;i<4&&ld<FAR-4;i++){addDeco(ld+3);ld=st.deco.reduce((m,b)=>Math.max(m,b.z),0)}
+  if(st.deco.some(o=>o.z+o.d<=-4))st.deco=st.deco.filter(o=>o.z+o.d>-4);const decoEnd=()=>st.deco.reduce((m,b)=>b.fx?m:Math.max(m,b.z),0);let ld=decoEnd();for(let i=0;i<4&&ld<FAR-4;i++){addDeco(ld+3);ld=decoEnd()}
   // Dampf-Gully: drüberlaufen schleudert hoch (Scheitel ~4.4, reicht aufs obere Gerüst)
   for(const o of st.obs)if(o.t==='steam'&&!o.used&&Math.abs(o.x-p.x)<=.42&&o.z<=.25&&o.z+o.d>=-.15&&p.y<.08){o.used=1;o.jet=.45;p.vy=STEAM_V;p.stm=1;p.roll=0;p.coy=0;p.grind=0;st.flash=Math.max(st.flash,.06);
     for(let i=0;i<30;i++)st.pf.push({x:o.x+(Math.random()-.5)*.9,y:.05+Math.random()*.3,z:o.z+o.d/2+(Math.random()-.5)*.6,vx:(Math.random()-.5)*3,vy:2+Math.random()*4,r:.2+Math.random()*.2,life:.8+Math.random()*.6,m:1.2})}
@@ -858,7 +906,7 @@ function drawBld(b){
   {wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4&&!gw)wq(xs+sg*.005,.3,b.z+.4,.6,b.d-.8,'#3d4a55');
     if(gw&&!cut)graf(xs+sg*.006,.12,b.z+.3,Math.min(b.d-.6,3.6),.78,b.s*7.3,z,b.z+b.d);
     BT={};if(det){BT[HALO]=[];BT[fr]=[]}const sill=shade(b.c,.25),cols=Math.floor((b.d-.3)/1.0);
-    for(let r=0;r<rows;r++){const y=1.3+r*.95;for(let c=0;c<cols;c++){const wz=b.z+.35+c*1.0;if(wz<z)continue;const lit=b.kind!=='bau'&&(r*7+c*13+b.s)%9===0;
+    for(let r=0;r<rows;r++){const y=1.3+r*.95;for(let c=0;c<cols;c++){const wz=b.z+.35+c*1.0;if(wz<z)continue;const lit=b.kind!=='bau'&&(r*7+c*13+b.s)%(b.kind==='balk'?3:9)===0;
       if(det){if(lit)bwq(xs,y-.12,wz-.12,.79,.74,HALO);bwq(xs,y-.04,wz-.04,.63,.58,fr)}
       bwq(xs,y,wz,.55,.5,lit?LIT:'#27303a');bwq(xs,y-.05,wz-.04,.05,.58,sill);
       if(det){const h=(r*3+c*7+b.s)%7;
@@ -872,7 +920,7 @@ function drawBld(b){
   BT={};if(det){BT[HALO]=[];BT[fr]=[]}
   for(let r=0;r<rows;r++){
     const y=1.3+r*.95;
-    if(!cut)for(let k=0;k<fc;k++){const lit=b.kind!=='bau'&&(r*5+k*11+b.s)%8===0;
+    if(!cut)for(let k=0;k<fc;k++){const lit=b.kind!=='bau'&&(r*5+k*11+b.s)%(b.kind==='balk'?3:8)===0;
       if(det){if(lit)bfq(x0+.22+k*.8,y-.08,b.z-.004,.61,.71,HALO);bfq(x0+.26+k*.8,y-.04,b.z-.004,.53,.63,fr)}
       bfq(x0+.3+k*.8,y,b.z-.005,.45,.55,lit?LIT:'#27303a')}
   }
@@ -1017,6 +1065,28 @@ function drawObs(o,part){
   }
 }
 function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(z+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
+// ===== Gasse & Labyrinth: Lichterketten, Wäscheleinen, Schein (nur Optik, keine Hitbox) =====
+const BULB=['#ffd27a','#ffb35c','#fff0b8','#ff9f6b'],LAUN=['#e9e4d6','#c0392b','#2f6fa3','#e8c547','#f2f2f2','#5f9b64'];
+function drawStrung(o){
+  const lights=o.k==='lights',xa=-STRUNG_X,xb=STRUNG_X,z=o.z,sag=lights?.3:.2,sc=D/(z+D);
+  ctx.strokeStyle=lights?'#3a332d':'#8a8378';ctx.lineWidth=Math.max(1,U*sc*.018);ctx.lineCap='butt';
+  ctx.beginPath();for(let i=0;i<=10;i++){const t=i/10,a=P(xa+(xb-xa)*t,o.y-sag*4*t*(1-t),z);i?ctx.lineTo(a[0],a[1]):ctx.moveTo(a[0],a[1])}ctx.stroke();
+  if(lights){
+    const n=LOD?6:10;
+    if(!LOD){ctx.globalAlpha=.13;quad(P(-1.75,.006,z-1.8),P(1.75,.006,z-1.8),P(1.75,.006,z+1.8),P(-1.75,.006,z+1.8),'#ffcf7a');ctx.globalAlpha=1}
+    for(let i=1;i<n;i++){const t=i/n,x=xa+(xb-xa)*t,y=o.y-sag*4*t*(1-t)-.07;
+      if(!LOD){ctx.globalAlpha=.16;blob(x,y,z,.22,'#ffd27a');ctx.globalAlpha=1}
+      blob(x,y,z,.055,BULB[(i+o.seed)%4])}
+  }else{
+    for(let i=0;i<6;i++){const t=(i+.5)/6,x=xa+(xb-xa)*t+Math.sin(st.t*1.7+i*1.3+o.seed)*.03,y=o.y-sag*4*t*(1-t),w=.2+((i*7+o.seed)%3)*.07,h=.28+((i*5+o.seed)%4)*.1;
+      quad(P(x-w/2,y,z),P(x+w/2,y,z),P(x+w/2,y-h,z),P(x-w/2,y-h,z),LAUN[(i+o.seed)%6])}
+  }
+}
+// leuchtende Zuglücke: warmer Boden + helle Querstreifen
+function drawGlow(o){const z0=Math.max(o.z,CL),z1=o.z+o.d;if(z1<=z0)return;
+  ctx.globalAlpha=.3+.12*Math.sin(st.t*4);quad(P(-.5,.008,z0),P(.5,.008,z0),P(.5,.008,z1),P(-.5,.008,z1),'#ffcf7a');
+  if(!LOD){ctx.globalAlpha=.55;for(let k=1;k<4;k++){const zz=o.z+o.d*k/4;if(zz<CL)continue;quad(P(-.46,.01,zz),P(.46,.01,zz),P(.46,.01,zz+.14),P(-.46,.01,zz+.14),'#ffe9a8')}}
+  ctx.globalAlpha=1}
 // ===== Deko (Bäume, Bänke, Laternen, Efeu) =====
 function drawDeco(o){
   const x=o.x,z=Math.max(o.z,CL),s=o.s;
@@ -1024,7 +1094,10 @@ function drawDeco(o){
     BT={};for(const l of o.lv){const lz=o.z+l[1];if(lz<CL)continue;const lx=x+l[0],y=Math.abs(lx)>1.75?.26:.012,c=IVC[l[3]];
       const q=l[2];bq(c,P(lx,y,lz+q*.5),P(lx+q*.5,y,lz),P(lx+q,y,lz+q*.5),P(lx+q*.5,y,lz+q));
       if(Math.abs(lx)>1.68&&Math.abs(lx)<1.8)bwq(s*1.749,.02,lz,.22,l[2],c)}
-    bflush(o.z<14);return}if(o.z<CL&&o.k!=='bench')return;
+    bflush(o.z<14);return}
+  if(o.k==='lights'||o.k==='wash'){if(o.z>=CL&&o.z<(LOD?STRUNG_DIST_LOD:STRUNG_DIST))drawStrung(o);return}
+  if(o.k==='glow'){drawGlow(o);return}
+  if(o.z<CL&&o.k!=='bench')return;
   if(o.k==='lamp'){if(FX&&o.z<LAMP_LIGHT_DIST*DX)lampLight(x,s,z);box(x,.25,z,.08,2.7,.08,'#3c4248');box(x-s*.22,2.92,z,.5,.06,.06,'#3c4248');box(x-s*.44,2.8,z-.04,.2,.12,.16,HQ?'#fff1c2':'#f1e3ae');
     if(FX&&o.z<LAMP_LIGHT_DIST*DX){ctx.globalAlpha*=.3;blob(x-s*.44,2.84,z,.24,'#ffe7a8');ctx.globalAlpha/=.3}}
   else if(o.k==='tree'){box(x,.25,z,.55,.32,.55,'#76716b');box(x,.57,z+.22,.1,.9,.1,'#5a4130');blob(x,1.7,z+.25,.5,'#3f6634');blob(x-.18,1.55,z+.2,.32,'#46703a');blob(x+.2,1.6,z+.3,.34,'#46703a');blob(x+.05,1.92,z+.15,.32,'#5a8a48');blob(x-.08,2.02,z+.1,.16,'#6fa05a')}
