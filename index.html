@@ -68,7 +68,7 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
       <button id="go">Los geht's</button><br>
       <button id="dev" class="sec">Entwicklermodus</button><br>
       <button id="hq" class="sec">Grafik+: aus</button>
-      <p style="font-size:13px;color:#5a6875;margin-top:8px">Entwicklermodus: unverwundbar, mit God-Mode-Knopf läufst du durch alles durch, du läufst nur, solange du Shift oder den runden Knopf unten links hältst – mit dem anderen Finger kannst du dabei wischen. Esc = zurück.</p>
+      <p style="font-size:13px;color:#5a6875;margin-top:8px">Entwicklermodus: unverwundbar, mit God-Mode-Knopf läufst du durch alles durch, du läufst nur, solange du die Leertaste oder den runden Knopf unten links hältst – mit dem anderen Finger kannst du dabei wischen. Esc = zurück.</p>
     </div>
   </div>
   <div class="ov" id="over" hidden>
@@ -503,16 +503,16 @@ function spawnRow(z){
 
 // ===== Entwicklermodus (Laufknopf, God-Mode, Blockieren, FPS-Anzeige, Grafik-Umschalter) =====
 // Im normalen Spiel ist st.dev falsch; dann greift hier nichts außer den Kurzabfragen in Steuerung/Spiellogik.
-let hold=false; // Laufen nur solange Shift oder der Laufknopf gedrückt ist
-addEventListener('keyup',e=>{if(e.key==='Shift')hold=false});
+let hold=false; // Laufen nur solange Leertaste oder der Laufknopf gedrückt ist
+addEventListener('keyup',e=>{if(e.key===' ')hold=false});
 addEventListener('blur',()=>{hold=false});
 {const rb=document.getElementById('run');let rid=null;
   const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
   const off=e=>{if(rid!==null&&e.pointerId!==rid)return;rid=null;hold=false;rb.classList.remove('on')};
   rb.addEventListener('pointerdown',on);rb.addEventListener('pointerup',off);rb.addEventListener('pointercancel',off);rb.addEventListener('lostpointercapture',off);
   rb.addEventListener('contextmenu',e=>e.preventDefault())}
-// Tastatur: Shift = laufen, Escape = zurück ins Menü. true = Taste erledigt
-function devKey(e){if(e.key==='Shift')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
+// Tastatur: Leertaste = laufen (und springen), Escape = zurück ins Menü. true = Taste erledigt
+function devKey(e){if(e.key===' ')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
 // Dev-Knöpfe und -Anzeige ein-/ausblenden
 function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=$('sec').hidden=!show;secUI()}
 function secUI(){$('sec').innerHTML='Sektion:<br>'+['Zufall','Gasse','Labyrinth'][FORCE]}
@@ -541,7 +541,7 @@ addEventListener('keydown',e=>{
   if(devKey(e))return;
   if((e.key==='Escape'||e.key==='p'||e.key==='P')&&running&&!st.dev){setPause(!paused);return}
   const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',' ':'u',ArrowDown:'d',s:'d'}[e.key];
-  if(m){e.preventDefault();input(m)}
+  if(m){e.preventDefault();if(!(e.repeat&&e.key===' '&&st&&st.dev))input(m)} // gehaltene Leertaste im Entwicklermodus: nur laufen, nicht dauernd springen
   if(!running&&(e.key==='Enter'||e.key===' ')){
     if(!$('over').hidden){if(performance.now()-deadAt>300)toStart()}
     else begin();
