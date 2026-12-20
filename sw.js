@@ -1,6 +1,6 @@
 // Service Worker für Gleis-Runner: macht das Spiel offline spielbar.
 // Bei Änderungen an den Dateien VERSION hochzählen, dann wird der alte Cache ersetzt.
-const VERSION = 'gr-v15';
+const VERSION = 'gr-v16';
 const FILES = ['./', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
