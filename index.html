@@ -753,7 +753,14 @@ function drawScene(){
 // Optimierung: Einträge kommen aus einem Pool und werden jedes Bild wiederverwendet. Vorher entstanden pro Bild
 // hunderte neue Objekte und Funktionen (je Haus, Münze, Partikel) -> Müll für die Speicherbereinigung -> Ruckel-Spitzen.
 // k = Art (siehe drawItem), o = Objekt, a/b/u/v = Zusatzwerte je Art
-const ITP=[],ITS=[],byZ=(a,b)=>b.z-a.z;let itn=0;
+const ITP=[],ITS=[];let itn=0;
+// Malreihenfolge: von hinten nach vorn. Zwei Hindernisse nebeneinander (andere Spur, Längen überlappen sich) sortiert nur die Tiefe falsch:
+// dann zuerst das, was seitlich weiter von der Kamera entfernt ist, damit das nähere seine Seitenwand darüber malt (vorher steckte z.B. ein Zug im Nachbarzug).
+const SIDE_ORD=k=>k===4||k===6||k===7;
+const byZ=(a,b)=>{
+  if(SIDE_ORD(a.k)&&SIDE_ORD(b.k)&&a.o!==b.o&&typeof a.o.x==='number'&&typeof b.o.x==='number'&&Math.abs(a.o.x-b.o.x)>.5&&a.z<b.e-.05&&b.z<a.e-.05){
+    const da=Math.abs(a.o.x-camX),db=Math.abs(b.o.x-camX);if(Math.abs(da-db)>.05)return db-da}
+  return b.z-a.z};
 function itm(z,e,fz,k,o,a,b,u,v){let r=ITP[itn];if(!r)r=ITP[itn]={z:0,e:0,fz:0,k:0,o:null,a:0,b:0,u:0,v:0};
   r.z=z;r.e=e;r.fz=fz;r.k=k;r.o=o;r.a=a;r.b=b;r.u=u;r.v=v;ITS[itn++]=r}
 const PA={a:0,b:0,k:undefined,i:0,n:0}; // ein Teil-Objekt für drawObs, wird wiederverwendet
