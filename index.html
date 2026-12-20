@@ -267,12 +267,12 @@ function shade0(hex,f){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,
 function qs(a,b,c,d,col,e){quad(a,b,c,d,col);if(e){ctx.strokeStyle=e;ctx.lineWidth=1;ctx.stroke()}}
 function box(x,y,z,w,h,d,col){
   const x0=x-w/2,x1=x+w/2,y1=y+h,z1=z+d,p0=P(x0,y,z),p1=P(x1,y,z);
-  {const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4||Math.min(p0[1],f0[1])<-4&&P(x0,y1,z)[1]<-4&&false)return}
+  const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4)return;
   const big=LOD===0&&z<(GLM?45:28)*DX&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
   if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),shade(col,.32),e);
-  const zc=Math.max(0,z+Math.min(d,4)*.5),bend=CV*zc*zc;
-  if(x1-camX+bend<-.02)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,HQ?SUN_SIDE[0]:-.36),e);
-  if(x0-camX+bend>.02)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,HQ?SUN_SIDE[1]:-.36),e);
+  // Seitenwand sichtbar? Ein Rand zeigt zur Kamera, wenn sein hinteres Ende im Bild weiter zur Mitte liegt als das vordere. Gilt auch in Kurven und mit seitlich versetzter Kamera (vorher nur: Block links/rechts der Bildmitte).
+  if(f1[0]>p1[0]+.3)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,HQ?SUN_SIDE[0]:-.36),e);
+  if(f0[0]<p0[0]-.3)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,HQ?SUN_SIDE[1]:-.36),e);
   if(z>CL+1e-6)qs(p0,p1,P(x1,y1,z),P(x0,y1,z),col,e); // Schnittfläche an der vorderen Kante (z=CL) nicht zeichnen, sonst entsteht eine riesige Wand
 }
 
