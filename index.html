@@ -234,8 +234,12 @@ function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWid
 // Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
 let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
 
-let camY=0,camX=0; // Kamera folgt dem Spieler seitlich (camX) und in der Höhe (camY)
-const CAM_X_FOLLOW=.85,CAM_X_MAX=1.3,CAM_X_RATE=10,CAM_Y_RATE=9; // Anteil der Spielerposition, Folge-Tempo (höher = enger, aber immer noch weich)
+let camY=0,camX=0,camVy=0,camPy=0; // Kamera folgt dem Spieler seitlich (camX) und in der Höhe (camY); camVy = geglättete Steig-/Fallgeschwindigkeit der Figur
+const CAM_X_FOLLOW=.85,CAM_X_MAX=1.3,CAM_X_RATE=10, // Anteil der Spielerposition, Folge-Tempo (höher = enger, aber immer noch weich)
+      CAM_Y_RATE=9,      // Höhen-Folgetempo im Stand/Laufen (1/s)
+      CAM_Y_VY=5,        // + so viel je m/s Steig-/Fallgeschwindigkeit: Dampfstoß, Sprung, Schanze, Rampe -> Kamera folgt enger
+      CAM_Y_REF=.9,      // bis zur letzten Bodenhöhe folgt die Kamera nur zu 90 % (auf Dächern etwas mehr Dach im Bild)
+      CAM_VY_SMOOTH=20;  // Glättung der gemessenen Geschwindigkeit (1/s), damit einzelne Ruck-Bilder das Tempo nicht springen lassen
 // ===== Kamera & Projektion (3D -> Bildschirm) =====
 let CV=0;
 // Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
@@ -251,8 +255,12 @@ function roofSea(){if(camY<.4)return;const step=7,dd=st?st.dist:0,base=Math.floo
   for(let k=n;k>=-1;k--){const z0=k*step-off-2,z=Math.max(z0,CL),dz=z0+step-.6-z;if(dz<=.05)continue;FOGK=Math.min(.75,Math.max(0,(z-30)/90));
     for(const s of[-1,1])for(let c=3;c>=0;c--){const r=hsh((base+k)*13+c*5+(s>0?2:0)),w=3+r*2,h=3+hsh((base+k)*29+c*7+(s>0?1:0))*7;
       const bx=s*(6.6+c*4.2+w/2);box(bx,0,z,w,h,dz,RSC[(r*97|0)%RSC.length]);if(r<.5&&z0+1+r*3>CL)box(bx+(r-.25)*2,h,z0+1+r*3,.5,.6,.5,'#6d6f72')}}FOGK=0}
+// Ferne Häuserzeile: steht in derselben Flucht wie die Straßenhäuser und wird vor allen anderen gemalt. Darum erst hinter dem Ende
+// der Straßenhäuser (st.bEnd) beginnen. Vorher überlappten sich beide auf ~20 m, weiter hinten liegende Straßenhäuser malten über
+// nähere ferne Häuser, und diese verschwanden dann plötzlich: Häuser schienen zu „fahren“.
 function farCity(){const step=9,dd=st?st.dist:0,base=Math.floor(dd/step),off=dd%step,n=Math.ceil((185-FAR)/step);
-  for(let k=n;k>=-1;k--){const z=FAR+k*step-off;for(const s of[-1,1]){const r=hsh((base+k)*2+(s>0?1:0)),w=2.4+r*1.6,h=4+hsh((base+k)*7+(s>0?3:0))*10;FOGK=Math.min(.8,Math.max(0,(z-40)/70));box(s*(2.62+w/2),0,z,w,h,step+.05,FARC[(r*60|0)%FARC.length])}}FOGK=0}
+  for(let k=n;k>=-1;k--){const z0=FAR+k*step-off;for(const s of[-1,1]){const e=st?st.bEnd[s<0?0:1]:0,z=Math.max(z0,e),d=z0+step+.05-z;if(d<=.05)continue;
+    const r=hsh((base+k)*2+(s>0?1:0)),w=2.4+r*1.6,h=4+hsh((base+k)*7+(s>0?3:0))*10;FOGK=Math.min(.8,Math.max(0,(z-40)/70));box(s*(2.62+w/2),0,z,w,h,d,FARC[(r*60|0)%FARC.length])}}FOGK=0}
 function strip(xa,xb,y,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xa,y,a),P(xb,y,a),P(xb,y,b),P(xa,y,b),col)}}
 function sstrip(xs,y0,y1,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xs,y0,a),P(xs,y1,a),P(xs,y1,b),P(xs,y0,b),col)}}
 // ===== Grund-Zeichenfunktionen (Flächen, Blöcke, Dunst) =====
@@ -260,16 +268,25 @@ let FOGK=0;const FC=new Map();
 function fogc(col){const k=Math.round(FOGK*20)/20;if(!k)return col;const key=col+k;let v=FC.get(key);if(v)return v;
   let r,g,b;if(col[0]==='#'){const n=parseInt(col.slice(1),16);r=n>>16;g=n>>8&255;b=n&255}else{[r,g,b]=col.match(/\d+/g).map(Number)}
   v=`rgb(${Math.round(r+(196-r)*k)},${Math.round(g+(207-g)*k)},${Math.round(b+(217-b)*k)})`;FC.set(key,v);return v}
-function quad(a,b,c,d,col){ctx.fillStyle=FOGK?fogc(col):col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
+// Optimierung: Vierecke ganz außerhalb des Bildes nicht ausgeben (z. B. Fenster über dem Bildrand nahe der Kamera, ~15 % aller Ecken)
+const off4=(a,b,c,d)=>a[0]<0&&b[0]<0&&c[0]<0&&d[0]<0||a[0]>W&&b[0]>W&&c[0]>W&&d[0]>W||a[1]<0&&b[1]<0&&c[1]<0&&d[1]<0||a[1]>H&&b[1]>H&&c[1]>H&&d[1]>H;
+function quad(a,b,c,d,col){if(off4(a,b,c,d))return false;ctx.fillStyle=FOGK?fogc(col):col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill();return true}
 const SC=new Map();
 function shade(hex,f){const k=hex+f;let v=SC.get(k);if(v)return v;v=shade0(hex,f);SC.set(k,v);return v}
 function shade0(hex,f){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;const t=f<0?0:255,p=Math.abs(f);r=Math.round(r+(t-r)*p);g=Math.round(g+(t-g)*p);b=Math.round(b+(t-b)*p);return`rgb(${r},${g},${b})`}
-function qs(a,b,c,d,col,e){quad(a,b,c,d,col);if(e){ctx.strokeStyle=e;ctx.lineWidth=1;ctx.stroke()}}
+function qs(a,b,c,d,col,e){if(quad(a,b,c,d,col)&&e){ctx.strokeStyle=e;ctx.lineWidth=1;ctx.stroke()}}
+// Zeigt die senkrechte Wand bei x (Außenseite n: -1 = links, +1 = rechts) zwischen z und z1 zur Kamera?
+// Gleiche Regel wie in box(): hinteres Ende im Bild weiter zur Mitte als das vordere. Gilt in Kurven (CV) und mit versetzter Kamera (camX).
+// Alles Flache auf einer Wand (Fenster, Streifen, Leuchtreklame, Efeu, Balkone) nur zeichnen, wenn die Wand sichtbar ist,
+// sonst liegt es von hinten über dem Objekt (man „sieht die Innenseite“).
+const faces=(x,n,z,z1)=>n*(P(x,0,z1)[0]-P(x,0,z)[0])>.3;
+// Kamera über der Höhe y? (Unterseiten wie Lampen unter dem Vordach sieht man nur von unten)
+const above=y=>camY+CH>y;
 function box(x,y,z,w,h,d,col){
   const x0=x-w/2,x1=x+w/2,y1=y+h,z1=z+d,p0=P(x0,y,z),p1=P(x1,y,z);
   const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4)return;
   const big=LOD===0&&z<(GLM?45:28)*DX&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
-  if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),shade(col,.32),e);
+  if(above(y1))qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),shade(col,.32),e);
   // Seitenwand sichtbar? Ein Rand zeigt zur Kamera, wenn sein hinteres Ende im Bild weiter zur Mitte liegt als das vordere. Gilt auch in Kurven und mit seitlich versetzter Kamera (vorher nur: Block links/rechts der Bildmitte).
   if(f1[0]>p1[0]+.3)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,HQ?SUN_SIDE[0]:-.36),e);
   if(f0[0]<p0[0]-.3)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,HQ?SUN_SIDE[1]:-.36),e);
@@ -315,11 +332,16 @@ function addDeco(z){
     else if(r<.54)sideProp('bench',s,zz);
     else if(r<.64)sideProp('bin',s,zz)}
 }
-function anchorBld(s,z,d,kind){kind=kind||BKIND;const w=2.4+Math.random()*1.5,ze=z+d,add=[];
+// Haus mit Bauart kind an z..z+d setzen; Häuser dort werden gekürzt, geteilt oder entfernt. Reste unter 0,8 m bleiben nicht stehen,
+// stattdessen wird das neue Haus über sie verlängert (vorher blieben dort Lücken bis 0,8 m).
+function anchorBld(s,z,d,kind){kind=kind||BKIND;const w=2.4+Math.random()*1.5,add=[],i=s<0?0:1;let ze=z+d;
   st.bld=st.bld.filter(b=>{if(Math.sign(b.x)!==s||b.z+b.d<=z||b.z>=ze)return true;const be=b.z+b.d;
-    if(be>ze+.8)add.push({...b,z:ze,d:be-ze,tex:null,iv:null});if(b.z<z-.8){b.d=z-b.z;b.tex=null;b.iv=null;return true}return false});
-  st.bld.push(...add);const i=s<0?0:1;if(z>st.bEnd[i]+.3){const fw=2+Math.random()*2;st.bld.push({x:s*(2.6+fw/2),z:st.bEnd[i],w:fw,h:4+Math.random()*8,d:z-st.bEnd[i],c:BC[Math.random()*BC.length|0],s:Math.random()*100|0})}st.bEnd[i]=Math.max(st.bEnd[i],ze);
-  const b={x:s*((kind==='glass'?3.45:2.62)+w/2),z,w,h:kind==='bau'?5+Math.random()*3:kind==='glass'?12+Math.random()*10:6+Math.random()*6,d,kind,c:kind==='bau'?'#9b978f':kind==='glass'?['#6d8fa8','#5f7f96','#7a98ad','#56748a'][Math.random()*4|0]:BC[Math.random()*BC.length|0],s:(Math.random()*100|0)*3+1};st.bld.push(b);return b}
+    if(be>ze+.8)add.push({...b,z:ze,d:be-ze,iv:null});else if(be>ze)ze=be;
+    if(b.z<z-.8){b.d=z-b.z;b.iv=null;return true}if(b.z<z)z=b.z;return false});
+  st.bld.push(...add);
+  if(z>st.bEnd[i]+.3){const fw=2+Math.random()*2;st.bld.push({x:s*(2.6+fw/2),z:st.bEnd[i],w:fw,h:4+Math.random()*8,d:z-st.bEnd[i],c:BC[Math.random()*BC.length|0],s:Math.random()*100|0})}
+  else if(z>st.bEnd[i])z=st.bEnd[i];st.bEnd[i]=Math.max(st.bEnd[i],ze);
+  const b={x:s*((kind==='glass'?3.45:2.62)+w/2),z,w,h:kind==='bau'?5+Math.random()*3:kind==='glass'?12+Math.random()*10:6+Math.random()*6,d:ze-z,kind,c:kind==='bau'?'#9b978f':kind==='glass'?['#6d8fa8','#5f7f96','#7a98ad','#56748a'][Math.random()*4|0]:BC[Math.random()*BC.length|0],s:(Math.random()*100|0)*3+1};st.bld.push(b);return b}
 function addBld(s){const i=s<0?0:1,z=st.bEnd[i],w=2+Math.random()*2.2,d=3+Math.random()*3;
   st.bld.push({x:s*(2.6+w/2),z,w,h:4+Math.random()*8,d,c:BC[Math.random()*BC.length|0],s:Math.random()*100|0});st.bEnd[i]=z+d}
 const TC=['#9b2335','#1f4e79','#b8741a','#2f5d50'];
@@ -370,7 +392,7 @@ function mOffice(z,s){const sz=mScaf(s,z,true),oz=sz+8.4,n=2+(Math.random()*2|0)
   const Ls=[];for(let i=0;i<n;i++)Ls.push(16+Math.random()*6|0);const end=oz+Ls.reduce((a,b)=>a+b,0)+gap*(n-1);
   claimSide(-1,oz-1,end+1);claimSide(1,oz-1,end+1);
   st.deco=st.deco.filter(o=>!((o.k==='lamp'||o.k==='ivy')&&o.z>oz-4&&o.z<end+2));
-  for(const sd of[-1,1])for(let gz=oz-1;gz<end+3;){const gl=6+Math.random()*6;anchorBld(sd,gz,Math.min(gl,end+3-gz),'glass');gz+=gl}
+  for(const sd of[-1,1])for(let gz=oz-1;gz<end+3;){let gl=6+Math.random()*6;if(end+3-gz-gl<2)gl=end+3-gz;anchorBld(sd,gz,gl,'glass');gz+=gl} // kein Reststück unter 2 m
   rampCoins(s,z);coins(s,sz+.8,sz+7.6,2.55);
   let pl=s,tz=oz;for(let i=0;i<n;i++){pl=mTower(tz,Ls[i],pl,i===n-1);tz+=Ls[i];if(i<n-1){coins(LX(pl),tz-.6,tz+gap+.6,q=>2.6+Math.sin((q-tz+.6)/(gap+1.2)*Math.PI)*.9,1);tz+=gap}}
   return end+3-z}
@@ -608,14 +630,18 @@ function update(dt){
   else if(p.grind){p.grind=0;if(p.y<1.2){p.vy=GRIND_POP_V;p.roll=0;p.coy=0}}
   {const of=st.obs.find(o=>o.t==='office'&&o.z<.35&&o.z+o.d>-.3&&Math.abs(p.x)<3.3);if(of){const cap=p.y>=1.9?3.25:.75;if(p.y>cap&&p.y<cap+.6){p.y=cap;p.vy=Math.min(0,p.vy)}}}
   const onG=p.y<=groundAt(p.x)+.02;st.shake=Math.max(0,(st.shake||0)-dt);if(onG&&p.wasG===false){p.land=.18;if(HQ&&!LOD)dust(p)}p.wasG=onG;p.land=Math.max(0,(p.land||0)-dt);
-  for(let i=0;i<3;i++)st.busy[i]-=mv;st.nextRow-=mv;
+  // alle Streckenmarken im selben Schritt wie die Objekte verschieben, erst danach nachbauen. Vorher wurden st.bEnd, st.side und st.blk
+  // erst nach spawnChunk verschoben: neue Häuser landeten um mv (0,2-0,33 m) im Vorgängerhaus, Sperrbereiche lagen um mv daneben
+  if(!st.bEnd)st.bEnd=[FAR+5,FAR+5];
+  for(let i=0;i<3;i++)st.busy[i]-=mv;st.nextRow-=mv;st.bEnd[0]-=mv;st.bEnd[1]-=mv;st.side[0]-=mv;st.side[1]-=mv;for(const b of st.blk){b.a-=mv;b.b-=mv}
   while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(ROW_GAP_MIN,ROW_GAP_MAX-st.dist*ROW_GAP_SHRINK)}
   // nur neu filtern, wenn wirklich etwas weg muss (spart pro Bild mehrere neue Listen -> weniger Ruckler durch Speicherbereinigung)
   if(st.obs.some(o=>o.z+o.d<=-3))st.obs=st.obs.filter(o=>o.z+o.d>-3);if(st.coinsL.some(o=>o.z<=-3||o.got))st.coinsL=st.coinsL.filter(o=>o.z>-3&&!o.got);if(st.bld.some(o=>o.z+o.d<=-4))st.bld=st.bld.filter(o=>o.z+o.d>-4);
-  if(!st.bEnd)st.bEnd=[FAR+5,FAR+5];st.bEnd[0]-=mv;st.bEnd[1]-=mv;for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
-  st.side[0]-=mv;st.side[1]-=mv;for(const b of st.blk){b.a-=mv;b.b-=mv}if(st.blk.some(b=>b.b<=-5))st.blk=st.blk.filter(b=>b.b>-5);
+  for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
+  if(st.blk.some(b=>b.b<=-5))st.blk=st.blk.filter(b=>b.b>-5);
   for(let i=0;i<2;i++)while(st.side[i]<FAR-10){const z=Math.max(st.side[i],10);st.side[i]=z+spawnSide(i?1:-1,z)+8+Math.random()*10}
-  if(st.deco.some(o=>o.z+o.d<=-4))st.deco=st.deco.filter(o=>o.z+o.d>-4);const decoEnd=()=>st.deco.reduce((m,b)=>b.fx?m:Math.max(m,b.z),0);let ld=decoEnd();for(let i=0;i<4&&ld<FAR-4;i++){addDeco(ld+3);ld=decoEnd()}
+  if(st.deco.some(o=>o.z+o.d<=-4))st.deco=st.deco.filter(o=>o.z+o.d>-4);let ld=0;for(const b of st.deco)if(!b.fx&&b.z>ld)ld=b.z;
+  for(let i=0;i<4&&ld<FAR-4;i++){const n=st.deco.length;addDeco(ld+3);for(let j=n;j<st.deco.length;j++)if(!st.deco[j].fx&&st.deco[j].z>ld)ld=st.deco[j].z}
   // Dampf-Gully: drüberlaufen schleudert hoch (Scheitel ~4.4, reicht aufs obere Gerüst)
   for(const o of st.obs)if(o.t==='steam'&&!o.used&&Math.abs(o.x-p.x)<=.42&&o.z<=.25&&o.z+o.d>=-.15&&p.y<.08){o.used=1;o.jet=.45;p.vy=STEAM_V;p.stm=1;p.roll=0;p.coy=0;p.grind=0;st.flash=Math.max(st.flash,.06);
     for(let i=0;i<30;i++)st.pf.push({x:o.x+(Math.random()-.5)*.9,y:.05+Math.random()*.3,z:o.z+o.d/2+(Math.random()-.5)*.6,vx:(Math.random()-.5)*3,vy:2+Math.random()*4,r:.2+Math.random()*.2,life:.8+Math.random()*.6,m:1.2})}
@@ -701,7 +727,7 @@ function drawScene(){
   ctx.fillStyle='#7a7873';ctx.fillRect(0,hy,W,H-hy);
   const po=st?st.dist%1.6:0;
   for(const s of[-1,1]){
-    strip(s*1.75,s*2.7,.25,'#8f8b84');sstrip(s*1.75,0,.25,'#5f5c57');strip(s*1.8,s*1.9,.252,'#c9a63a');
+    sstrip(s*1.75,0,.25,'#5f5c57');strip(s*1.75,s*2.7,.25,'#8f8b84');strip(s*1.8,s*1.9,.252,'#c9a63a'); // Kante vor der Oberseite: ist sie abgewandt (Kurve), deckt die Oberseite sie ab
     for(let z=-po-1;z<FAR;z+=1.6){quad(P(s*1.9,.253,z),P(s*2.7,.253,z),P(s*2.7,.253,z+.04),P(s*1.9,.253,z+.04),'#7b7770')}
     ctx.globalAlpha=1;
   }
@@ -806,7 +832,7 @@ function hqShadows(){const far=SHADOW_DIST*DX;ctx.globalAlpha=1;
   ctx.fill()}}
 // --- Grafik+ Erweiterung: Dunst, Pfützen, Müll/Laub, Tauben, Oberleitung, Graffiti, Laternenlicht ---
 // Viereck ohne Dunst-Umrechnung (für halbtransparente Farben)
-function aq(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
+function aq(a,b,c,d,col){if(off4(a,b,c,d))return;ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
 // Dunst am Horizont: zwei Verläufe (GPU-Modus kann pro Rechteck nur oben/unten)
 function haze(){const y0=hy-H*.1,ym=hy+H*.01,y1=hy+H*.09;ctx.globalAlpha=1;
   let g=ctx.createLinearGradient(0,y0,0,ym);g.addColorStop(0,'rgba(214,224,232,0)');g.addColorStop(1,'rgba(214,224,232,.5)');ctx.fillStyle=g;ctx.fillRect(0,y0,W,ym-y0);
@@ -896,7 +922,7 @@ function railSparks(p){for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()-.5)*
 function wq(xs,y,z,h,d,col){quad(P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d),col)}
 function fq(x,y,z,w,h,col){quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
 let BT=null;
-function bq(col,a,b,c,d){(BT[col]||(BT[col]=[])).push(a,b,c,d)}
+function bq(col,a,b,c,d){if(off4(a,b,c,d))return;(BT[col]||(BT[col]=[])).push(a,b,c,d)}
 function bflush(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){ctx.moveTo(L[i][0],L[i][1]);ctx.lineTo(L[i+1][0],L[i+1][1]);ctx.lineTo(L[i+2][0],L[i+2][1]);ctx.lineTo(L[i+3][0],L[i+3][1]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
 function bwq(xs,y,z,h,d,col){bq(col,P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d))}
 function bfq(x,y,z,w,h,col){bq(col,P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z))}
@@ -907,9 +933,12 @@ function drawBld(b){
   box(b.x,0,z,b.w,b.h,d,b.c);
   const corn=()=>box(b.x,b.h,z-(cut?0:.08),b.w+.14,.22,d+.16,shade(b.c,-.4));
   if(b.z>(GLM?[50,32,20]:[32,22,14])[LOD]*DX){corn();return}
+  // fv: zeigt die Fassade zur Strecke (xs) zur Kamera? In Kurven dreht sie sich bei Häusern rechts weg. Dann bleibt alles darauf weg
+  // (Fenster, Sockel, Graffiti, Netz, Markise, Rinne, Leuchtreklame, Balkone, Efeu), sonst liegt es von hinten über Dach und Vorderseite
+  const fv=faces(xs,b.x<0?1:-1,z,b.z+b.d);
   if(b.kind==='glass'){BT={};const ln=shade(b.c,-.35),hi=shade(b.c,.3);
-    for(let y=1.6;y<b.h;y+=1.2)bwq(xs,y,z,.08,d,ln);for(let mz=Math.ceil((z-b.z)/1.1)*1.1+b.z;mz<b.z+b.d;mz+=1.1)bwq(xs,1.2,mz,b.h-1.2,.05,ln);
-    bwq(xs,0,z,1.2,d,'#2f3a44');for(let mz=Math.ceil((z-b.z)/2.2)*2.2+b.z+.3;mz<b.z+b.d-.5;mz+=2.2)bwq(xs,.05,mz,1.05,.9,'#cfe2ee');
+    if(fv){for(let y=1.6;y<b.h;y+=1.2)bwq(xs,y,z,.08,d,ln);for(let mz=Math.ceil((z-b.z)/1.1)*1.1+b.z;mz<b.z+b.d;mz+=1.1)bwq(xs,1.2,mz,b.h-1.2,.05,ln);
+      bwq(xs,0,z,1.2,d,'#2f3a44');for(let mz=Math.ceil((z-b.z)/2.2)*2.2+b.z+.3;mz<b.z+b.d-.5;mz+=2.2)bwq(xs,.05,mz,1.05,.9,'#cfe2ee')}
     if(!cut){for(let y=1.6;y<b.h;y+=1.2)bfq(x0,y,b.z-.005,b.w,.08,ln);for(let x=x0+.5;x<x1;x+=.9)bfq(x,1.2,b.z-.006,.05,b.h-1.2,ln);bfq(x0,b.h-.6,b.z-.007,b.w,.12,hi)}
     bflush(false);corn();return}
   const rows=Math.floor((b.h-1.3)/.95),fc=Math.floor((b.w-.2)/.8);
@@ -917,7 +946,7 @@ function drawBld(b){
   const det=HQ&&!LOD&&b.z<BLD_DET*DX&&b.kind!=='bau',sg=b.x<0?1:-1,fr=det?shade(b.c,.42):'',LIT=HQ?LIT_HQ:'#d9c48e';
   if(b.cv===undefined&&b.z<60)b.cv=st.obs.some(o=>Math.sign(o.x)===-sg&&Math.abs(o.x)>1.6&&(o.t==='canopy'||o.t==='annex'||o.t==='scaf'||o.t==='balc')&&o.z<b.z+b.d+.5&&o.z+o.d>b.z-.5); // einmal pro Haus prüfen
   const gw=det&&!b.cv&&b.s%5===3&&b.d>2.4;
-  {wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4&&!gw)wq(xs+sg*.005,.3,b.z+.4,.6,b.d-.8,'#3d4a55');
+  if(fv){wq(xs,0,z,1.0,d,shade(b.c,-.3));if(!cut&&b.d>1.4&&!gw)wq(xs+sg*.005,.3,b.z+.4,.6,b.d-.8,'#3d4a55');
     if(gw&&!cut)graf(xs+sg*.006,.12,b.z+.3,Math.min(b.d-.6,3.6),.78,b.s*7.3,z,b.z+b.d);
     BT={};if(det){BT[HALO]=[];BT[fr]=[]}const sill=shade(b.c,.25),cols=Math.floor((b.d-.3)/1.0);
     for(let r=0;r<rows;r++){const y=1.3+r*.95;for(let c=0;c<cols;c++){const wz=b.z+.35+c*1.0;if(wz<z)continue;const lit=b.kind!=='bau'&&(r*7+c*13+b.s)%(b.kind==='balk'?3:9)===0;
@@ -928,9 +957,9 @@ function drawBld(b){
         if(r<3&&(r*11+c*5+b.s)%6===1){bwq(xs+sg*.07,y-.21,wz-.03,.15,.56,'#6b4a33');bwq(xs+sg*.075,y-.08,wz,.1,.5,'#4f8540');bwq(xs+sg*.077,y-.04,wz+.12,.05,.06,'#c94a3a');bwq(xs+sg*.077,y-.04,wz+.34,.05,.06,'#e8c440')}}}} // Blumenkasten
     bflush(false)}
   corn();
-  if(b.kind==='bau'){const xn=xs+(b.x<0?.02:-.02);ctx.globalAlpha*=.62;wq(xn,1.0,z,b.h-1.0,d,'#3f6e63');ctx.globalAlpha/=.62;
-    for(let yy=1.6;yy<b.h;yy+=1.2)wq(xn+(b.x<0?.002:-.002),yy,z,.04,d,'#2c4f46');if(!cut)fq(x0,b.h-.4,b.z-.02,b.w,.4,'#c9a227')}
-  if(!cut&&b.d>1.4){if(b.s%3===1&&!b.cv)box(xs+(b.x<0?.25:-.25),1.95,b.z+.3,.5,.07,b.d-.6,['#7a2f2f','#2f4a5e','#4b5d3a'][b.s%3])}
+  if(b.kind==='bau'){const xn=xs+sg*.02;if(fv){ctx.globalAlpha*=.62;wq(xn,1.0,z,b.h-1.0,d,'#3f6e63');ctx.globalAlpha/=.62;
+    for(let yy=1.6;yy<b.h;yy+=1.2)wq(xn+sg*.002,yy,z,.04,d,'#2c4f46')}if(!cut)fq(x0,b.h-.4,b.z-.02,b.w,.4,'#c9a227')}
+  if(fv&&!cut&&b.d>1.4&&b.s%3===1&&!b.cv)box(xs+sg*.25,1.95,b.z+.3,.5,.07,b.d-.6,['#7a2f2f','#2f4a5e','#4b5d3a'][b.s%3]); // Markise
   BT={};if(det){BT[HALO]=[];BT[fr]=[]}
   for(let r=0;r<rows;r++){
     const y=1.3+r*.95;
@@ -939,13 +968,14 @@ function drawBld(b){
       bfq(x0+.3+k*.8,y,b.z-.005,.45,.55,lit?LIT:'#27303a')}
   }
   bflush(false);
+  if(!fv)return;
   if(det){wq(xs+sg*.03,b.h-.17,z,.07,d,'#4b5157');if(!cut)wq(xs+sg*.04,.05,b.z+b.d-.32,b.h-.2,.08,'#596068'); // Regenrinne + Fallrohr
     if(!gw&&!b.cv&&b.s%4===1&&b.d>2.2&&b.z+.5>=z){const nz=b.z+.5,nl=Math.min(b.d-1,2.6),ni=b.s%NEON.length,xn=xs+sg*.012; // Leuchtreklame überm Laden
       aq(P(xn,.94,nz-.14),P(xn,1.32,nz-.14),P(xn,1.32,nz+nl+.14),P(xn,.94,nz+nl+.14),NEON[ni][1]);wq(xn+sg*.002,1.0,nz,.26,nl,'#1d2228');
       for(let lz=nz+.12,k=0;lz<nz+nl-.15;lz+=.26,k++)if((k*5+b.s)%7)wq(xn+sg*.004,1.05,lz,.16,.17,NEON[ni][0])}}
-  if(b.kind==='balk'){const xb=xs,sg=b.x<0?1:-1;for(let yy=2.95;yy<b.h-1;yy+=1.9)for(let bz=b.z+.6;bz<b.z+b.d-1;bz+=2.2){if(bz<z)continue;
+  if(b.kind==='balk'){const xb=xs;for(let yy=2.95;yy<b.h-1;yy+=1.9)for(let bz=b.z+.6;bz<b.z+b.d-1;bz+=2.2){if(bz<z)continue;
     box(xb+sg*.32,yy,bz,.64,.14,1.2,shade(b.c,.18));box(xb+sg*.62,yy+.14,bz,.04,.42,1.2,'#3a3f44')}}
-  if(b.s%3===0&&b.z<(GLM?[42,26,0]:[30,18,0])[LOD]*DX){const xv=xs+(b.x<0?.012:-.012);
+  if(b.s%3===0&&b.z<(GLM?[42,26,0]:[30,18,0])[LOD]*DX){const xv=xs+sg*.012;
     if(!b.iv)b.iv=ivyWall(b);
     BT={};for(const l of b.iv){const zz=b.z+l[1];if(zz<z)continue;const q=l[2],y=l[0];bq(IVC[l[3]],P(xv,y+q*.5,zz),P(xv,y+q,zz+q*.6),P(xv,y+q*.5,zz+q*1.2),P(xv,y,zz+q*.6))}bflush(b.z<14)}
 }
@@ -980,7 +1010,7 @@ function drawObs(o,part){
 
   if(o.t==='annex'){const sg=Math.sign(o.x),pa=part||{},z=Math.max(pa.a??o.z,CL),e=Math.min(pa.b??o.z+o.d,o.z+o.d),d=e-z,first=z<=o.z+.001;if(d<=0)return;
     const xi=sg*1.72,cx=sg*2.24;box(cx,0,z,1.04,2.25,d,o.c);box(cx,2.25,z-(first?.06:0),1.12,.12,d+(first?.06:0),shade(o.c,-.4));
-    BT={};for(let wz=o.z+.4;wz<o.z+o.d-.8;wz+=1.6){if(wz<z||wz>=e)continue;const door=((wz-o.z)/1.6|0)%3===1;
+    BT={};if(faces(xi,-sg,z,e))for(let wz=o.z+.4;wz<o.z+o.d-.8;wz+=1.6){if(wz<z||wz>=e)continue;const door=((wz-o.z)/1.6|0)%3===1;
       if(door)bwq(xi-sg*.004,.25,wz,1.45,.6,'#3a2f28');else{bwq(xi-sg*.004,.6,wz,1.05,1.1,'#2c3742');bwq(xi-sg*.006,.6+.5,wz,.04,1.1,shade(o.c,.25))}}
     bflush(false);
     if(first&&o.z>=CL){fq(cx-.52,.25,o.z-.006,1.04,.2,shade(o.c,-.3));fq(cx-.34,.7,o.z-.006,.68,.9,'#2c3742');fq(cx-.4,1.75,o.z-.006,.8,.22,['#7a2f2f','#2f4a5e','#4b5d3a'][o.sd%3])}
@@ -988,21 +1018,22 @@ function drawObs(o,part){
   if(o.t==='canopy'){const sg=Math.sign(o.x),pa=part||{},z=Math.max(pa.a??o.z,CL),e=Math.min(pa.b??o.z+o.d,o.z+o.d),d=e-z;if(d<=0)return;
     for(let pz=o.z;pz<=o.z+o.d+.01;pz+=3){if(pz<z-.01||pz>e+.01)continue;box(sg*1.8,.25,pz,.09,1.9,.09,'#3a3f44')}
     box(sg*2.17,2.13,z,.95,.12,d,'#4e565f');box(sg*2.17,2.25,z,.9,.02,d,'#8f9aa4');
-    wq(sg*1.695,2.13,z,.12,d,o.c);
-    for(let lz=Math.ceil((z-o.z)/1.5)*1.5+o.z+.5;lz<e;lz+=1.5)quad(P(sg*1.85,2.129,lz),P(sg*2.1,2.129,lz),P(sg*2.1,2.129,lz+.25),P(sg*1.85,2.129,lz+.25),'#f1e3ae');
+    if(faces(sg*1.695,-sg,z,e))wq(sg*1.695,2.13,z,.12,d,o.c);
+    if(!above(2.129))for(let lz=Math.ceil((z-o.z)/1.5)*1.5+o.z+.5;lz<e;lz+=1.5)quad(P(sg*1.85,2.129,lz),P(sg*2.1,2.129,lz),P(sg*2.1,2.129,lz+.25),P(sg*1.85,2.129,lz+.25),'#f1e3ae');
     if(z<=o.z+.001&&o.z>=CL)fq(sg*1.7-(sg>0?0:.95),2.13,o.z-.01,.95,.12,o.c);return}
   if(o.t==='train'){
     const pa=part||{},x=o.x,w=.9,oe=o.z+o.d,e=Math.min(pa.b??oe,oe),z=Math.max(pa.a??o.z,CL),d=e-z,cut=z>o.z+.001,last=e>oe-.01;
     if(d<=.05)return;
     box(x,0,z+(cut?0:.3),.6,.32,Math.max(.01,d-(cut?0:.3)-(last?.3:0)),'#22252a');
     box(x,.3,z,w,1.78,d,'#b3b9c0');box(x,2.08,z+(cut?0:.03),w-.08,.08,d-(cut?.03:.06),'#a9afb6');box(x,2.16,z+(cut?0:.07),w-.22,.04,d-(cut?.07:.14),'#bcc2c8');
-    const zc=Math.max(0,z+2),ex=x-camX+CV*zc*zc; // Seitenwand-Seite relativ zur Kamera
-    if(Math.abs(ex)>.05)wq(ex<0?x+w/2+.003:x-w/2-.003,.82,z,.2,d,shade(o.c,-.2));if(!cut)fq(x-w/2,.82,z-.004,w,.2,o.c);
+    // sichtbare Seitenwand dieses Stücks (wie box: über die Bildschirm-Ausrichtung). Vorher über x-camX+CV*z², mit falschem Vorzeichen
+    // der Kurve: in Rechtskurven landeten Streifen und Fenster auf der abgewandten linken Wand und lagen von oben über dem Dach
+    const sv=faces(x+w/2,1,z,e)?1:faces(x-w/2,-1,z,e)?-1:0,xs=x+sv*(w/2+.004);
+    if(sv)wq(xs-sv*.001,.82,z,.2,d,shade(o.c,-.2));if(!cut)fq(x-w/2,.82,z-.004,w,.2,o.c);
     for(const rz of[o.z+1.2,o.d>7?oe-3:-99])if(rz>=z&&rz<e)box(x,2.2,rz,.5,.15,1.3,'#7d838a');
-    if(Math.abs(ex)>.05){const xs=ex<0?x+w/2+.004:x-w/2-.004;
-      for(let k=0,zz=o.z+.7;zz<oe-.9;k++,zz+=1.05){if(zz<z||zz>=e)continue;if(k%4===2)wq(xs,.38,zz,1.55,.7,'#868d95');else wq(xs,1.28,zz,.5,.8,'#1f2833')}
+    if(sv){for(let k=0,zz=o.z+.7;zz<oe-.9;k++,zz+=1.05){if(zz<z||zz>=e)continue;if(k%4===2)wq(xs,.38,zz,1.55,.7,'#868d95');else wq(xs,1.28,zz,.5,.8,'#1f2833')}
       if(HQ&&!LOD&&z<BLD_DET*DX){if(o.gf===undefined)o.gf=Math.random()<.5?1+Math.random()*999:0; // Graffiti zwischen den Türen (nur manche Züge)
-        if(o.gf)for(let m=0,gz=o.z+3.65;gz<oe-1.2;m++,gz+=4.2)if(gz>=z&&gz<e&&(m+(o.gf|0))%3)graf(xs+(ex<0?.002:-.002),.4,gz,Math.min(2.9,oe-1-gz),.38,o.gf+m*7,CL,oe)}}
+        if(o.gf)for(let m=0,gz=o.z+3.65;gz<oe-1.2;m++,gz+=4.2)if(gz>=z&&gz<e&&(m+(o.gf|0))%3)graf(xs+sv*.002,.4,gz,Math.min(2.9,oe-1-gz),.38,o.gf+m*7,CL,oe)}}
     if(cut)return;
     fq(x-.36,1.25,z-.006,.72,.6,'#1b2430');fq(x-.3,1.62,z-.008,.25,.12,'#3b5168');
     fq(x-.36,1.1,z-.006,.72,.07,'#2a2d31');
@@ -1023,7 +1054,7 @@ function drawObs(o,part){
   }else if(o.z<CL){return
   }else if(o.t==='balc'){
     const sg=Math.sign(o.x),inn=o.x-sg*.5,out=sg*2.65,cx=(inn+out)/2,w=Math.abs(out-inn);
-    const wx=sg*2.62;wq(wx-sg*.01,1.25,o.z+.35,1.0,.7,'#2b343e');wq(wx-sg*.012,1.25,o.z+.68,1.0,.04,'#c9c2b5');
+    const wx=sg*2.62;if(faces(wx,-sg,o.z,o.z+o.d)){wq(wx-sg*.01,1.25,o.z+.35,1.0,.7,'#2b343e');wq(wx-sg*.012,1.25,o.z+.68,1.0,.04,'#c9c2b5')}
     const sc=shade(o.c||'#a19c93',.18);for(const cz of[o.z+.1,o.z+o.d-.24])box(sg*2.52,.25,cz,.14,.75,.14,shade(o.c||'#a19c93',-.1));
     box(cx,1.0,o.z,w,.25,o.d,sc);
     for(let k=0;k<=4;k++)box(inn+sg*.03,1.25,o.z+k*(o.d-.05)/4,.04,.38,.04,'#3a3f44');
@@ -1041,9 +1072,10 @@ function drawObs(o,part){
   }else if(o.t==='cart'){
     const x=o.x,z=o.z,d=o.d;
     for(const s of[-.3,.3])for(const wz of[z+.3,z+d-.7])box(x+s,0,wz,.12,.3,.4,'#1a1a1a');
-    box(x,.28,z,.84,.86,d,'#4a5a50');
-    box(x,1.12,z,.92,.08,d,'#323d36');
-    box(x,1.0,z+.15,.7,.16,d-.3,'#6e6158');
+    // offener Kasten: erst Ladung, dann der Rand als vier Leisten (hinten, Seiten, vorn). Vorher lag die Ladung als Block über
+    // einem massiven Deckel, ihre Seitenwand schien von oben über den Rand („Innenseite der Wand“)
+    const R='#323d36';box(x,.28,z,.84,.84,d,'#4a5a50');box(x,1.12,z+.15,.7,.04,d-.3,'#6e6158');
+    box(x,1.12,z+d-.15,.7,.08,.15,R);for(const s of[-1,1])box(x+s*.405,1.12,z,.11,.08,d,R);box(x,1.12,z,.7,.08,.15,R);
     fq(x-.42,.6,z-.006,.84,.05,'#323d36');
     for(const s of[-.3,-.1,.1,.3])fq(x+s-.02,.4,z-.008,.04,.04,'#8a948e');
   }else if(o.t==='steam'){
@@ -1062,19 +1094,20 @@ function drawObs(o,part){
     for(const [dx,dz,sz,c] of[[-.3,-.9,.16,'#7a6a58'],[.34,-.6,.12,'#8a8278'],[-.1,-1.1,.11,'#6a5039'],[.2,o.d+.15,.14,'#7a5c40'],[-.42,o.d*.5,.1,'#8a8278'],[.48,o.d*.3,.11,'#6a5039'],[.05,-.35,.09,'#5b4532']])box(x+dx,0,o.z+dz,sz,sz*.8,sz,c);
     box(x-.05,0,z0-.15,.9,.07,.24,'#3e352e');
     box(x,0,o.z-.15,.95,.08,.28,'#3e352e');box(x+.1,0,o.z+.5,.9,.14,.26,'#4a3f36');
-    for(const r of[-.28,.28])for(let i=0;i<8;i++){const t=i/7,zz=o.z+t*o.d,y=t*t*.8;box(x+r+(r>0?t*.08:-t*.08),y,zz,.08,.1,o.d/7+.03,'#a9aeb3')}
+    for(const r of[-.28,.28])for(let i=7;i>=0;i--){const t=i/7,zz=o.z+t*o.d,y=t*t*.8;box(x+r+(r>0?t*.08:-t*.08),y,zz,.08,.1,o.d/7+.03,'#a9aeb3')}
   }else if(o.t==='ramp'){
     const x0=o.x-.45,x1=o.x+.45,z1=o.z+o.d;
-    if(x1<0){ctx.fillStyle='#5a6470';const a=P(x1,0,o.z),b=P(x1,o.h,z1),c=P(x1,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.fill()}
-    if(x0>0){ctx.fillStyle='#5a6470';const a=P(x0,0,o.z),b=P(x0,o.h,z1),c=P(x0,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.fill()}
+    const xr=faces(x1,1,o.z,z1)?x1:faces(x0,-1,o.z,z1)?x0:0; // sichtbare Seite des Keils
+    if(xr){ctx.fillStyle=FOGK?fogc('#5a6470'):'#5a6470';const a=P(xr,0,o.z),b=P(xr,o.h,z1),c=P(xr,0,z1);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.fill()}
     quad(P(x0,0,o.z),P(x1,0,o.z),P(x1,o.h,z1),P(x0,o.h,z1),'#7f8790');
     for(let k=1;k<6;k++){const f=k/6,f2=f+.05;quad(P(x0+.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f2,o.z+o.d*f2),P(x0+.05,o.h*f2,o.z+o.d*f2),'#c9a227')}
   }else if(o.t==='low'){
-    box(o.x-.38,0,o.z,.1,o.h,o.d,'#555');box(o.x+.38,0,o.z,.1,o.h,o.d,'#555');
+    for(const s of[-.38,.38])box(o.x+s,0,o.z,.1,o.h-.25,o.d,'#555');
     box(o.x,o.h-.25,o.z,.9,.22,o.d,'#e4002b');box(o.x,o.h-.25,o.z-.01,.25,.22,.01,'#fff');
+    for(const s of[-.38,.38])box(o.x+s,o.h-.03,o.z,.1,.03,o.d,'#555');
   }else{
-    box(o.x-.42,0,o.z,.08,1.5,o.d,'#444');box(o.x+.42,0,o.z,.08,1.6,o.d,'#444');
-    box(o.x,1.0,o.z,.92,.5,o.d,'#ffb400');
+    box(o.x-.42,0,o.z,.08,1.0,o.d,'#444');box(o.x+.42,0,o.z,.08,1.0,o.d,'#444');
+    box(o.x,1.0,o.z,.92,.5,o.d,'#ffb400');box(o.x+.42,1.5,o.z,.08,.1,o.d,'#444');
     for(const k of[-.28,0,.28])box(o.x+k,1.0,o.z-.01,.12,.5,.01,'#1d2a38');
   }
 }
@@ -1105,9 +1138,10 @@ function drawGlow(o){const z0=Math.max(o.z,CL),z1=o.z+o.d;if(z1<=z0)return;
 function drawDeco(o){
   const x=o.x,z=Math.max(o.z,CL),s=o.s;
   if(o.k==='ivy'){if(o.z>(GLM?[42,26,0]:[28,16,0])[LOD]*DX)return;if(!o.lv)o.lv=ivyGround(o);
+    const ev=faces(s*1.749,-s,o.z-1,o.z+1); // Bahnsteigkante zur Kamera?
     BT={};for(const l of o.lv){const lz=o.z+l[1];if(lz<CL)continue;const lx=x+l[0],y=Math.abs(lx)>1.75?.26:.012,c=IVC[l[3]];
       const q=l[2];bq(c,P(lx,y,lz+q*.5),P(lx+q*.5,y,lz),P(lx+q,y,lz+q*.5),P(lx+q*.5,y,lz+q));
-      if(Math.abs(lx)>1.68&&Math.abs(lx)<1.8)bwq(s*1.749,.02,lz,.22,l[2],c)}
+      if(ev&&Math.abs(lx)>1.68&&Math.abs(lx)<1.8)bwq(s*1.749,.02,lz,.22,l[2],c)}
     bflush(o.z<14);return}
   if(o.k==='lights'||o.k==='wash'){if(o.z>=CL&&o.z<(LOD?STRUNG_DIST_LOD:STRUNG_DIST))drawStrung(o);return}
   if(o.k==='glow'){drawGlow(o);return}
@@ -1195,6 +1229,16 @@ function drawPlayer(){
   if(p.stun>0)for(let i=0;i<3;i++){const a=st.t*6+i*2.09;box(x+Math.cos(a)*.38,top+.18+Math.sin(a*2)*.04,.3+Math.sin(a)*.3,.11,.11,.03,'#ffd84a')}
 }
 
+// ===== Kamera-Nachführung =====
+// Höhe: Ziel ist die Figur. Bis zur letzten Bodenhöhe lg zu CAM_Y_REF wie bisher, darüber (Sprung, Dampfstoß, Schanze) voll,
+// so bleibt die Figur in der Luft an derselben Bildstelle wie am Boden (vorher blieb das Ziel in der Luft auf lg, beim Dampfstoß flog
+// die Figur oben aus dem Bild). Folge-Tempo wächst mit der gemessenen Steig-/Fallgeschwindigkeit; p.vy allein reicht nicht,
+// auf Rampe und Schanze ist sie 0. Weich über 1-exp (gleich bei jeder Bildrate), beim Laufen und Rutschen wie bisher.
+function follow(dt){const p=st.p,g0=groundAt(p.x);if(p.y<=g0+.02||p.lg===undefined)p.lg=g0;
+  if(running&&!paused&&dt>0)camVy+=((p.y-camPy)/dt-camVy)*(1-Math.exp(-dt*CAM_VY_SMOOTH));else if(!running)camVy=0;camPy=p.y;
+  const tg=running?CAM_Y_REF*Math.min(p.lg,p.y)+Math.max(0,p.y-p.lg):camY;
+  camY+=(tg-camY)*(1-Math.exp(-dt*(CAM_Y_RATE+CAM_Y_VY*Math.abs(camVy))));
+  const tx=running?Math.max(-CAM_X_MAX,Math.min(CAM_X_MAX,p.x*CAM_X_FOLLOW)):0;camX+=(tx-camX)*Math.min(1,dt*CAM_X_RATE)}
 let lt=performance.now();
 // ===== Hauptschleife & automatische Qualitätsanpassung =====
 // Stufen (Anzeige S0-S3): S0 = Bildschirmtakt + alle Details, S1 = 60 FPS + alle Details,
@@ -1219,7 +1263,7 @@ function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
   LOD=QL>=3?1:0;FX=HQ&&QL<2;DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ?FAR_HQ:FAR_N;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
   const t0=performance.now();
-if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*CAM_Y_RATE);const tx=running?Math.max(-CAM_X_MAX,Math.min(CAM_X_MAX,pp.x*CAM_X_FOLLOW)):0;camX+=(tx-camX)*Math.min(1,dt*CAM_X_RATE)}draw();if(GLM)ctx.flush();
+if(running&&!paused)update(dt);if(st)follow(dt);draw();if(GLM)ctx.flush();
   const w=performance.now()-t0;we+=(w-we)*.05;if(w>wmx)wmx=w;
   fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
   // alle ~90 Bilder prüfen: 2x hintereinander zu langsam -> runter; ~6x mit genug Luft fürs nächsthöhere Budget -> hoch
