@@ -232,13 +232,14 @@ function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWid
 // Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
 let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
 
-let camY=0;
+let camY=0,camX=0; // Kamera folgt dem Spieler seitlich (camX) und in der Höhe (camY)
+const CAM_X_FOLLOW=.85,CAM_X_RATE=10,CAM_Y_RATE=9; // Anteil der Spielerposition, Folge-Tempo (höher = enger, aber immer noch weich)
 // ===== Kamera & Projektion (3D -> Bildschirm) =====
 let CV=0;
 // Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
 // Folge: ein Ergebnis von P nur kurz benutzen, nie über Bilder hinweg speichern (nach 8192 weiteren Aufrufen wird es überschrieben).
 const PR=[];for(let i=0;i<8192;i++)PR.push([0,0]);let pri=0;
-function P(x,y,z){const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
+function P(x,y,z){const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x-camX+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
 const ZS=[-4.3,-2,-1,0,2,4,7,10,14,19,25,32,40,50,62,80,105,140,185];
 const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
 function hsh(n){const v=Math.sin(n*127.1)*43758.5453;return v-Math.floor(v)}
@@ -1205,7 +1206,7 @@ function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
   LOD=QL>=3?1:0;FX=HQ&&QL<2;DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ?FAR_HQ:FAR_N;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
   const t0=performance.now();
-if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*3.5)}draw();if(GLM)ctx.flush();
+if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g0+.02||pp.lg===undefined)pp.lg=g0;const tg=running?Math.min(pp.lg,pp.y)*.9:camY;camY+=(tg-camY)*Math.min(1,dt*CAM_Y_RATE);const tx=running?pp.x*CAM_X_FOLLOW:0;camX+=(tx-camX)*Math.min(1,dt*CAM_X_RATE)}draw();if(GLM)ctx.flush();
   const w=performance.now()-t0;we+=(w-we)*.05;if(w>wmx)wmx=w;
   fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
   // alle ~90 Bilder prüfen: 2x hintereinander zu langsam -> runter; ~6x mit genug Luft fürs nächsthöhere Budget -> hoch
