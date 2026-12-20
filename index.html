@@ -227,8 +227,9 @@ const cv=document.getElementById('c');let ctx,GLM=false;
 const $=id=>document.getElementById(id);
 let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
 let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
+const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
 const D=4.6,FAR_N=80,FAR_HQ=125;let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
-function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;CH=(gy-hy)/U}
+function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;hy-=CAM_LIFT*U;CH=(gy-hy)/U}
 // Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
 let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
 
@@ -686,7 +687,7 @@ function rampAt(x){
   for(const o of st.obs)if(o.t==='ramp'&&Math.abs(o.x-x)<=.3&&o.z<=0&&o.z+o.d>=0)g=Math.max(g,o.h*(-o.z)/o.d);
   return g;
 }
-const CL=-2.4;
+const CL=-3.8; // vordere Schnittkante in m (Kamera steht bei -4,6): so weit vorn, dass Objekte nicht mehr sichtbar abgeschnitten werden
 
 // ===== Szene zeichnen (Reihenfolge: hinten nach vorne) =====
 function draw(){const k=st&&st.shake>0?st.shake/SHAKE_TIME*SHAKE_AMP*U:0;
