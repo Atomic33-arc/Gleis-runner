@@ -67,8 +67,10 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
       <p id="bestStart" style="font-weight:700"></p>
       <button id="go">Los geht's</button><br>
       <button id="dev" class="sec">Entwicklermodus</button><br>
-      <button id="hq" class="sec">Grafik+: aus</button>
+      <button id="hq" class="sec">Grafik+: aus</button><span id="pcpBox"><br>
+      <button id="pcp" class="sec">Grafik-PC Plus: aus</button></span>
       <p style="font-size:13px;color:#5a6875;margin-top:8px">Entwicklermodus: unverwundbar, mit God-Mode-Knopf läufst du durch alles durch, du läufst nur, solange du die Leertaste oder den runden Knopf unten links hältst – mit dem anderen Finger kannst du dabei wischen. Esc = zurück.</p>
+      <p id="pcpNote" style="font-size:13px;color:#5a6875;margin-top:4px">Grafik-PC Plus: Abendlicht mit echten Schatten, nur für starke PCs. Lädt die Seite neu.</p>
     </div>
   </div>
   <div class="ov" id="over" hidden>
@@ -219,13 +221,246 @@ function makeGL(gl,cv){
   function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
   const f0=o.fill;o.fill=function(){if(this._c){this._c=0;circ(this._cx,this._cy,this._rx,this._ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
   return o}
+// ===== Grafik-PC Plus: Licht & Schatten (eigene Stufe über S0, nur Desktop mit WebGL2) =====
+// Nur Licht und Schatten: Sonne mit Shadow Map (nah am Werfer scharf, weiter weg weich), Himmelslicht (Hemisphere),
+// Ambient Occlusion, ACES-Tone-Mapping und sRGB. Alle anderen Modi laufen unverändert über makeGL.
+// Ablauf pro Bild: Die Szene entsteht wie im GPU-Modus als eine Dreiecksliste (Maler-Algorithmus, ein Puffer). Hier trägt jede Ecke
+// zusätzlich ihre Weltposition: P_PC merkt sie sich am Ergebnis, der Übersetzer holt sie über den Bildpunkt zurück (PCH).
+// Mit genau diesem Puffer, ohne die Geometrie neu zu berechnen:
+//   1. Schattenkarte aus Sonnensicht (nur Tiefe). Der Ausschnitt folgt dem Spieler und rastet in Streckenkoordinaten auf ganze Texel ein,
+//      dadurch flimmern stehende Schatten nicht, wenn die Welt vorbeizieht.
+//   2. Höhenkarte von oben (für die AO, mit Mipmaps = weich gemittelt, kein Rauschen).
+//   3. Szene beleuchtet zeichnen.
+let PCP=false; // Grafik-PC Plus aktiv (nur mit WebGL2 im GPU-Modus, wird beim Start gesetzt)
+const PCP_SUN=[.035,.27,.96],                  // Richtung zur Sonne (x rechts, y hoch, z nach vorn): tief von vorn, leicht rechts -> lange Schatten zur Kamera
+      PCP_SUN_COL=[1,.7,.42],PCP_SUN_I=3.6,    // warme Abendsonne: Farbe, Stärke
+      PCP_SKY=[.52,.62,.88],PCP_GND=[.8,.58,.4],PCP_AMB_I=.9, // Himmelslicht: von oben kühl, vom Boden warm zurückgeworfen (Schatten nie schwarz)
+      PCP_EXPO=1.4,                            // Belichtung vor dem Tone Mapping
+      PCP_PEN=.035,PCP_PEN_MAX=.4,             // Halbschatten: Randbreite (m) je m Abstand Werfer–Empfänger, weichster Rand (m)
+      PCP_SH_Z=[-5,70],PCP_SH_X=8.5,PCP_SH_Y=14, // Schattenbereich um den Spieler (m): von/bis vorn, halbe Breite, Höhe der Empfänger
+      PCP_AO_Z=[-5,59],PCP_AO_X=9.6,PCP_AO_W=512,PCP_AO_H=2048, // AO-Höhenkarte: Bereich (m), Auflösung
+      PCP_AO_CAP=1.5,PCP_AO_I=.62,             // Höhen über 1,5 m zählen wie 1,5 m; Stärke der AO
+      PCP_FOG=[.95,.82,.67],PCP_FOG_Z=[38,95,.7], // warmer Dunst: Farbe, Beginn (m), Länge (m), Höchstwert
+      PCP_SKYC=['#6a8fc0','#f2cda0','#c4a796','#b8a491'], // Himmel oben/unten, Silhouetten, Boden am Horizont (unbeleuchtet)
+      PCP_FPS=90;                              // Ziel-Bildrate
+// Automatische Stufen P0-P3 (Anzeige im Entwicklermodus): Schattenkarte in px, Taps der Blockersuche / des weichen Filters.
+// Reicht P3 nicht, sinkt danach die Auflösung (wie bei S0-S3).
+const PCP_Q=[{sm:4096,nb:16,np:32},{sm:4096,nb:12,np:20},{sm:2048,nb:8,np:14},{sm:2048,nb:6,np:9}],PL_MAX=PCP_Q.length-1;
+let PL=0;
+// Selbstleuchtende Farben (Fenster, Laternen, Lichterketten, Leuchtreklame, Scheinwerfer): werden nicht abgedunkelt und werfen keinen Schatten
+const PCP_EMIT=new Set(['#f0d38c','#d9c48e','rgba(255,196,110,.22)','#fff1c2','#f1e3ae','#ffe7a8','rgba(255,214,140,.2)','rgba(255,228,170,.1)',
+  '#ff4f6d','#38d6ff','#ffd84a','#7dff8a','rgba(255,79,109,.3)','rgba(56,214,255,.3)','rgba(255,216,74,.3)','rgba(125,255,138,.3)',
+  '#ffd27a','#ffb35c','#fff0b8','#ff9f6b','#ffcf7a','#ffe9a8','#fff6d6','#fff3c4','#e8a13a']);
+// Art einer Ecke (ctx.pcc, Standard 1): 0 = unbeleuchtet (Himmel, Bildschirm-Effekte), 1 = beleuchtet, wirft Schatten und AO,
+// 2 = beleuchtet, wirft nur Schatten (Striche, Kreise, Münzen), 3 = beleuchtet, wirft nichts (Dampf), 4 = selbstleuchtend
+const PCC=v=>{if(PCP)ctx.pcc=v};
+// Sonnen-Raum (einmal berechnet): Achsen und ein Ausschnitt, der den sichtbaren Bereich um den Spieler abdeckt
+const PCP_B=(()=>{const m=Math.hypot(...PCP_SUN),L=PCP_SUN.map(v=>v/m),q=Math.hypot(L[0],L[2]),ex=[L[2]/q,0,-L[0]/q],
+  ey=[L[1]*ex[2]-L[2]*ex[1],L[2]*ex[0]-L[0]*ex[2],L[0]*ex[1]-L[1]*ex[0]],dot=(a,x,y,z)=>a[0]*x+a[1]*y+a[2]*z;
+  const ext=(a,X,Y,Z)=>{let lo=1e9,hi=-1e9;for(const x of X)for(const y of Y)for(const z of Z){const v=dot(a,x,y,z);lo=Math.min(lo,v);hi=Math.max(hi,v)}return[lo,hi]};
+  const X=[-PCP_SH_X,PCP_SH_X],Y=[0,PCP_SH_Y],ax=ext(ex,X,Y,PCP_SH_Z),ay=ext(ey,X,Y,PCP_SH_Z),
+        az=ext(L,[-14,14],[0,32],[PCP_SH_Z[0]-2,PCP_SH_Z[1]+70]),lzMax=az[1]+6; // Tiefe: auch Werfer weiter vorn (zur Sonne hin) erfassen
+  return{L,ex,ey,cx:(ax[0]+ax[1])/2,cy:(ay[0]+ay[1])/2,hx:(ax[1]-ax[0])/2+.5,hy:(ay[1]-ay[0])/2+.5,lzMax,dz:lzMax-az[0]}})();
+// Weltposition zu einem Bildpunkt: P_PC legt sie an seinem Ergebnis ab (r[2..4], r[5] = px je m) und trägt den Ring-Index in PCH ein
+const PCH=new Int32Array(1<<17).fill(-1),pkey=(x,y)=>(Math.imul((x*1024)|0,73856093)^Math.imul((y*1024)|0,19349663))>>>15;
+function P_PC(x,y,z){const s=D/(z+D),zz=z>0?z:0,i=pri,r=PR[i],k=U*s;pri=(i+1)&8191;
+  r[0]=cx+(x-camX+CV*zz*zz)*k;r[1]=hy+(gy-hy)*s-(y-camY)*k;r[2]=x;r[3]=y;r[4]=z;r[5]=k;PCH[pkey(r[0],r[1])]=i;return r}
+// Schnellwege für die häufigsten Zeichenhelfer (quad, poly, bflush): Weltposition direkt mitgeben statt über den Bildpunkt suchen
+const pcMt=a=>ctx.moveTo(a[0],a[1],a[2],a[3],a[4],a[5]),pcLt=a=>ctx.lineTo(a[0],a[1],a[2],a[3],a[4],a[5]);
+function quad_PC(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();pcMt(a);pcLt(b);pcLt(c);pcLt(d);ctx.closePath();ctx.fill()}
+function poly_PC(a){pcMt(a[0]);for(let i=1;i<a.length;i++)pcLt(a[i]);ctx.closePath()}
+function bflush_PC(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){pcMt(L[i]);pcLt(L[i+1]);pcLt(L[i+2]);pcLt(L[i+3]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
+function pcpFind(x,y){let i=PCH[pkey(x,y)],e;if(i>=0){e=PR[i];if(e[0]===x&&e[1]===y)return e}
+  for(let k=0,j=pri;k<8192;k++){j=(j-1)&8191;e=PR[j];if(e[0]===x&&e[1]===y)return e} // selten: Eintrag in PCH überschrieben
+  return null}
+// --- Shader ---
+const PCP_VS=`#version 300 es
+in vec2 p;in vec4 c;in vec4 w;uniform vec2 r;uniform float D;out vec4 vC;out vec3 vW;flat out int vF;
+void main(){vC=c;vW=w.xyz;vF=int(w.w+.5);float q=vF==0?1.:(w.z+D)/D; // q: Tiefe fürs perspektivisch richtige Mitteln der Weltposition
+  gl_Position=vec4((p.x/r.x*2.-1.)*q,(1.-p.y/r.y*2.)*q,0,q);}`,
+// Tiefenbilder (Sonne K=1: Art 1+2, Höhe von oben K=2: nur Art 1); fast durchsichtige Flächen werfen nichts
+PCP_DVS=`#version 300 es
+in vec4 c;in vec4 w;uniform mat4 M;uniform int K;out float vY;
+void main(){int f=int(w.w+.5);vY=w.y;gl_Position=c.a>.45&&(f==1||f==2&&K==1)?M*vec4(w.xyz,1):vec4(2,2,2,1);}`,
+PCP_SFS=`#version 300 es
+precision mediump float;void main(){}`,
+PCP_HFS=`#version 300 es
+precision highp float;in float vY;uniform float C;out vec4 o;void main(){o=vec4(clamp(vY/C,0.,1.),0,0,1);}`,
+PCP_FS=`#version 300 es
+precision highp float;precision highp sampler2DShadow;
+in vec4 vC;in vec3 vW;flat in int vF;
+uniform sampler2DShadow SM;uniform sampler2D SD,HM;
+uniform mat4 S;               // Welt -> Schattenkarte
+uniform vec3 L,E,SC,SKY,GND,FOG; // zur Sonne, Kamera, Sonnenlicht, Himmelslicht oben/unten, Dunst
+uniform vec4 SP;              // Schattenkarte: uv je m (x,y), Tiefenbereich (m), Tiefen-Bias
+uniform vec4 SQ;              // Normalen-Versatz (m), Halbschatten je m, schärfster / weichster Rand (m)
+uniform ivec2 N;              // Taps: Blockersuche, weicher Filter
+uniform vec4 AR,AQ;           // AO-Höhenkarte: x0, z0, 1/Breite, 1/Tiefe | Texel (m), Höhen-Deckel, Stärke, Bereichsende (m)
+uniform vec4 FZ;              // Schattenende (m), Dunst: Beginn, Länge, Höchstwert
+uniform float X;              // Belichtung
+out vec4 o;
+vec3 s2l(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
+vec3 l2s(vec3 c){return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+vec3 aces(vec3 x){return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);}
+float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+vec2 vog(int i,int n,float a){float t=float(i)*2.3999632+a;return sqrt((float(i)+.5)/float(n))*vec2(cos(t),sin(t));}
+// Sonne: 1 = voll beleuchtet. q = Punkt in der Schattenkarte, g = Tiefenneigung der Fläche je uv (gegen Selbstschatten im breiten Filter).
+// Erst Werfer im Umkreis suchen, ihr Abstand bestimmt die Randbreite (Kontakthärtung: nah scharf, weit weg weich), dann weich filtern
+float sun(vec3 q,vec2 g,float pz){
+  if(q.x<0.||q.x>1.||q.y<0.||q.y>1.||q.z>1.)return 1.;
+  float a=ign(gl_FragCoord.xy)*6.2832,z=q.z-SP.w,bs=0.,bn=0.;
+  for(int i=0;i<16;i++){if(i>=N.x)break;vec2 d=vog(i,N.x,a)*SP.xy*SQ.w;float t=texture(SD,q.xy+d).r;if(t<z+dot(g,d)){bs+=t;bn+=1.;}}
+  if(bn<.5)return 1.;
+  vec2 rad=SP.xy*clamp((z-bs/bn)*SP.z*SQ.y,SQ.z,SQ.w);
+  float s=0.;for(int i=0;i<32;i++){if(i>=N.y)break;vec2 d=vog(i,N.y,a)*rad;s+=texture(SM,vec3(q.xy+d,z+dot(g,d)));}
+  return mix(s/float(N.y),1.,smoothstep(FZ.x-12.,FZ.x,pz)); // am Ende des Bereichs weich ausblenden
+}
+// AO aus der Höhenkarte: mittlere Höhe in drei Fenstergrößen (0,5 / 1 / 2 m) über dem Punkt, dazu dunkler Wandfuß
+float hgt(vec2 xz,float l){return textureLod(HM,(xz-AR.xy)*AR.zw,l).r*AQ.y;}
+float occl(vec3 p,vec3 n){
+  vec2 uv=(p.xz-AR.xy)*AR.zw;if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.)return 1.;
+  float oc=0.;
+  for(int i=0;i<3;i++){float rr=.25*exp2(float(i));oc+=clamp((hgt(p.xz+n.xz*rr*1.2,log2(2.*rr/AQ.x))-p.y-.02)/rr,0.,1.)*(i==0?.45:i==1?.33:.22);}
+  if(abs(n.y)<.5){float g=hgt(p.xz+n.xz*.1,1.);oc=max(oc,(1.-smoothstep(0.,.6,p.y-g))*.75);}
+  return 1.-AQ.z*oc*(1.-smoothstep(AQ.w-8.,AQ.w,p.z));
+}
+void main(){
+  if(vF==0){o=vC;return;}
+  float fg=clamp((vW.z-FZ.y)/FZ.z,0.,FZ.w);
+  if(vF==4){o=vec4(mix(vC.rgb,FOG,fg*.5),vC.a);return;}
+  vec3 v=E-vW,n=cross(dFdx(vW),dFdy(vW));float ln=length(n);n=ln>1e-12?n/ln:normalize(v);if(dot(n,v)<0.)n=-n; // Flächennormale, zur Kamera gedreht
+  float nl=dot(n,L);
+  // Punkt in der Schattenkarte (mit Normalen-Versatz) und Neigung der Fläche dort: hier berechnen, Ableitungen brauchen einheitlichen Ablauf
+  vec3 q=(S*vec4(vW+n*SQ.x*(1.5-max(nl,0.)),1)).xyz*.5+.5,qx=dFdx(q),qy=dFdy(q);float dt=qx.x*qy.y-qx.y*qy.x;
+  vec2 g=abs(dt)>1e-14?vec2(qy.y*qx.z-qx.y*qy.z,qx.x*qy.z-qy.x*qx.z)/dt:vec2(0);
+  g=clamp(g*SP.z*SP.xy,-6.,6.)/(SP.z*SP.xy); // höchstens 6 m Tiefe je m Versatz (sehr schräge Flächen)
+  float sh=nl>.04?sun(q,g,vW.z)*smoothstep(.04,.14,nl):0.; // sehr streifendes Licht weich ausblenden (sonst Rauschen auf Wänden)
+  vec3 li=SC*max(nl,0.)*sh+mix(GND,SKY,n.y*.5+.5)*occl(vW,n);
+  o=vec4(mix(l2s(aces(s2l(vC.rgb)*li*X)),FOG,fg),vC.a);
+}`;
+// --- Übersetzer: wie makeGL, aber jede Ecke mit Weltposition und Art; flush zeichnet Schattenkarte, Höhenkarte und beleuchtete Szene ---
+const PCP_MS=new Float32Array(16),PCP_MT=new Float32Array(16),PCP_AR=new Float32Array(4);
+function makeGLP(gl,cv){
+  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
+  const prog=(vs,fs)=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+    gl.bindAttribLocation(p,0,'p');gl.bindAttribLocation(p,1,'c');gl.bindAttribLocation(p,2,'w');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw gl.getProgramInfoLog(p);
+    const u={},nu=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<nu;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)}return{p,u}};
+  const mp=prog(PCP_VS,PCP_FS),sp=prog(PCP_DVS,PCP_SFS),hp=prog(PCP_DVS,PCP_HFS),B=PCP_B;
+  const buf=gl.createBuffer();gl.bindVertexArray(gl.createVertexArray());gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  for(const[i,k,off]of[[0,2,0],[1,4,8],[2,4,24]]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,k,gl.FLOAT,false,40,off)}
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LESS);
+  // Schattenkarte: eine Tiefentextur, zwei Sampler (Vergleich mit Filter für den weichen Rand, roh für die Blockersuche)
+  const smT=gl.createTexture(),smF=gl.createFramebuffer(),sCmp=gl.createSampler(),sRaw=gl.createSampler();let smN=0,lastPL=-1;
+  for(const[s,f]of[[sCmp,gl.LINEAR],[sRaw,gl.NEAREST]]){gl.samplerParameteri(s,gl.TEXTURE_MIN_FILTER,f);gl.samplerParameteri(s,gl.TEXTURE_MAG_FILTER,f);
+    gl.samplerParameteri(s,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.samplerParameteri(s,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}
+  gl.samplerParameteri(sCmp,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);gl.samplerParameteri(sCmp,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL);
+  gl.bindSampler(0,sCmp);gl.bindSampler(1,sRaw);
+  function smSize(N){smN=N;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,smT);gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,N,N,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,smT);gl.activeTexture(gl.TEXTURE2);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,smF);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,smT,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw 'Schattenkarte';gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
+  // AO-Höhenkarte: Farbe = Höhe/Deckel (Tiefentest behält die höchste Fläche), Mipmaps = gemittelte Höhe
+  const hmT=gl.createTexture(),hmF=gl.createFramebuffer(),hmD=gl.createRenderbuffer();
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,hmT);gl.texStorage2D(gl.TEXTURE_2D,1+Math.log2(PCP_AO_H),gl.RGBA8,PCP_AO_W,PCP_AO_H);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.bindRenderbuffer(gl.RENDERBUFFER,hmD);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,PCP_AO_W,PCP_AO_H);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,hmF);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,hmT,0);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,hmD);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw 'Höhenkarte';gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  // Matrizen: feste Teile einmal, pro Bild nur die eingerastete Verschiebung (pcpFrame)
+  const S=PCP_MS,T=PCP_MT,YT=40,YB=-1,AL=PCP_AO_Z[1]-PCP_AO_Z[0];
+  S[0]=B.ex[0]/B.hx;S[4]=B.ex[1]/B.hx;S[8]=B.ex[2]/B.hx;S[1]=B.ey[0]/B.hy;S[5]=B.ey[1]/B.hy;S[9]=B.ey[2]/B.hy;
+  S[2]=-2*B.L[0]/B.dz;S[6]=-2*B.L[1]/B.dz;S[10]=-2*B.L[2]/B.dz;S[14]=2*B.lzMax/B.dz-1;S[15]=1;
+  T[0]=1/PCP_AO_X;T[9]=2/AL;T[6]=-2/(YT-YB);T[14]=2*YT/(YT-YB)-1;T[15]=1;PCP_AR[0]=-PCP_AO_X;PCP_AR[2]=1/(2*PCP_AO_X);PCP_AR[3]=1/AL;
+  // feste Werte einmal setzen (ändern sich nie)
+  gl.useProgram(sp.p);gl.uniform1i(sp.u.K,1);gl.useProgram(hp.p);gl.uniform1i(hp.u.K,2);gl.uniform1f(hp.u.C,PCP_AO_CAP);
+  gl.useProgram(mp.p);const u=mp.u;gl.uniform1i(u.SM,0);gl.uniform1i(u.SD,1);gl.uniform1i(u.HM,2);gl.uniform1f(u.X,PCP_EXPO);
+  gl.uniform3fv(u.L,B.L);gl.uniform3fv(u.SC,PCP_SUN_COL.map(v=>v*PCP_SUN_I));gl.uniform3fv(u.SKY,PCP_SKY.map(v=>v*PCP_AMB_I));gl.uniform3fv(u.GND,PCP_GND.map(v=>v*PCP_AMB_I));
+  gl.uniform3fv(u.FOG,PCP_FOG);gl.uniform4f(u.FZ,PCP_SH_Z[1],PCP_FOG_Z[0],PCP_FOG_Z[1],PCP_FOG_Z[2]);
+  gl.uniform4f(u.SP,1/(2*B.hx),1/(2*B.hy),B.dz,.02/B.dz);gl.uniform4f(u.AQ,(2*PCP_AO_X/PCP_AO_W+AL/PCP_AO_H)/2,PCP_AO_CAP,PCP_AO_I,PCP_AO_Z[1]);
+  // Qualitätsstufe: Größe der Schattenkarte, Taps, Ränder/Versatz passend zur Texelgröße
+  function quality(){const q=PCP_Q[PL];lastPL=PL;if(q.sm!==smN)smSize(q.sm);const tx=2*Math.max(B.hx,B.hy)/q.sm;
+    gl.useProgram(mp.p);gl.uniform2i(u.N,q.nb,q.np);gl.uniform4f(u.SQ,2*tx,PCP_PEN,2.5*tx,PCP_PEN_MAX)}
+  quality();
+  // --- Pfade wie in makeGL, dazu Weltposition (PW: x,y,z, px je m) je Punkt; SL: Teilpfad hat überall eine Weltposition ---
+  let V=new Float32Array(10*60000),n=0;const CC=new Map();
+  function col(s){if(typeof s!=='string')return[0,0,0,1,0];let c=CC.get(s);if(c)return c;
+    if(s[0]==='#'){let h=s.slice(1);if(h.length===3)h=h.split('').map(x=>x+x).join('');const v=parseInt(h,16);c=[(v>>16)/255,(v>>8&255)/255,(v&255)/255,1,0]}
+    else{const m=s.match(/[\d.]+/g).map(Number);c=[m[0]/255,m[1]/255,m[2]/255,m.length>3?m[3]:1,0]}
+    c[4]=PCP_EMIT.has(s)?1:0;if(CC.size>4000)CC.clear();CC.set(s,c);return c}
+  function grow(){const N=new Float32Array(V.length*2);N.set(V);V=N}
+  function vtx(x,y,c,a,wx,wy,wz,f){if(n*10+10>V.length)grow();const i=n*10;V[i]=x;V[i+1]=y;V[i+2]=c[0];V[i+3]=c[1];V[i+4]=c[2];V[i+5]=c[3]*a;V[i+6]=wx;V[i+7]=wy;V[i+8]=wz;V[i+9]=f;n++}
+  let PX=new Float32Array(8192),PW=new Float32Array(16384),pn=0,SS=new Int32Array(1024),SL=new Uint8Array(1024),SK=new Uint8Array(1024),sn=0;
+  function pt(x,y,wx,wy,wz,k){if(2*pn+2>PX.length){let a=new Float32Array(PX.length*2);a.set(PX);PX=a;a=new Float32Array(PW.length*2);a.set(PW);PW=a}
+    PX[2*pn]=x;PX[2*pn+1]=y;if(wx===undefined&&o.pcc){const e=pcpFind(x,y);if(e){wx=e[2];wy=e[3];wz=e[4];k=e[5]}}
+    if(wx===undefined)SL[sn-1]=0;else{const j=4*pn;PW[j]=wx;PW[j+1]=wy;PW[j+2]=wz;PW[j+3]=k}pn++}
+  const pv=(i,c,a,f)=>vtx(PX[2*i],PX[2*i+1],c,a,PW[4*i],PW[4*i+1],PW[4*i+2],f);
+  // Art der Ecken: Farbe selbstleuchtend -> 4, Striche/Kreise werfen keine AO -> mindestens 2
+  const kind=(ok,c,thin)=>{const b=o.pcc;return!ok||!b?0:c[4]?4:thin&&b===1?2:b};
+  // Kreis: Weltpunkte als Scheibe zur Kamera (Radius px / Maßstab)
+  const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
+  function circ(x,y,rx,ry,c,a,wx,wy,wz,k,f){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N),qx=f?rx/k:0,qy=f?ry/k:0;
+    for(let i=0;i<2*N;i+=2){vtx(x,y,c,a,wx,wy,wz,f);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a,wx+t[i]*qx,wy-t[i+1]*qy,wz,f);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a,wx+t[i+2]*qx,wy-t[i+3]*qy,wz,f)}}
+  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,pcc:1,
+    setTransform(){},save(){},restore(){},clip(){},drawImage(){},
+    beginPath(){pn=0;sn=0;this._c=0},
+    moveTo(x,y,a,b,c,d){if(sn>=SS.length){let t=new Int32Array(SS.length*2);t.set(SS);SS=t;t=new Uint8Array(SK.length*2);t.set(SK);SK=t;t=new Uint8Array(SL.length*2);t.set(SL);SL=t}
+      SS[sn]=pn;SK[sn]=0;SL[sn]=1;sn++;pt(x,y,a,b,c,d)},
+    lineTo(x,y,a,b,c,d){if(!sn)return this.moveTo(x,y,a,b,c,d);pt(x,y,a,b,c,d)},
+    closePath(){if(sn)SK[sn-1]=1},
+    fill(){const c=col(this.fillStyle),a=this.globalAlpha;
+      if(this._c){this._c=0;const e=this.pcc?pcpFind(this._cx,this._cy):null;
+        circ(this._cx,this._cy,this._rx,this._ry,c,a,e?e[2]:0,e?e[3]:0,e?e[4]:0,e?e[5]:1,kind(e,c,1));return}
+      for(let k=0;k<sn;k++){const s0=SS[k],e=k+1<sn?SS[k+1]:pn,f=kind(SL[k],c,0);for(let i=s0+1;i+1<e;i++){pv(s0,c,a,f);pv(i,c,a,f);pv(i+1,c,a,f)}}},
+    stroke(){const c=col(this.strokeStyle),a=this.globalAlpha,w=this.lineWidth/2,cap=this.lineCap;
+      for(let k=0;k<sn;k++){const s0=SS[k],e=k+1<sn?SS[k+1]:pn,m=e-s0,N=SK[k]&&m>2?m:m-1,f=kind(SL[k],c,1);
+        for(let i=0;i<N;i++){const i0=s0+i,i1=s0+(i+1<m?i+1:0);let x0=PX[2*i0],y0=PX[2*i0+1],x1=PX[2*i1],y1=PX[2*i1+1];
+          const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1,nx=-dy/L*w,ny=dx/L*w,k0=PW[4*i0+3]||1,k1=PW[4*i1+3]||1;
+          let ax=PW[4*i0],ay=PW[4*i0+1],az=PW[4*i0+2],bx=PW[4*i1],by=PW[4*i1+1],bz=PW[4*i1+2];
+          if(cap==='square'){const ex=dx/L*w,ey=dy/L*w;x0-=ex;y0-=ey;x1+=ex;y1+=ey;ax-=ex/k0;ay+=ey/k0;bx+=ex/k1;by-=ey/k1}
+          const u0=nx/k0,v0=ny/k0,u1=nx/k1,v1=ny/k1; // Strichbreite in m (Band zur Kamera)
+          vtx(x0+nx,y0+ny,c,a,ax+u0,ay-v0,az,f);vtx(x1+nx,y1+ny,c,a,bx+u1,by-v1,bz,f);vtx(x1-nx,y1-ny,c,a,bx-u1,by+v1,bz,f);
+          vtx(x0+nx,y0+ny,c,a,ax+u0,ay-v0,az,f);vtx(x1-nx,y1-ny,c,a,bx-u1,by+v1,bz,f);vtx(x0-nx,y0-ny,c,a,ax-u0,ay+v0,az,f);
+          if(cap==='round'){circ(x0,y0,w,w,c,a,ax,ay,az,k0,f);circ(x1,y1,w,w,c,a,bx,by,bz,k1,f)}}}},
+    fillRect(x,y,w,h){const f=this.fillStyle,a=this.globalAlpha; // nur Bildschirmflächen (Himmel, Blitz): unbeleuchtet
+      if(f&&f.lin){const ca=f.at(y),cb=f.at(y+h);vtx(x,y,ca,a,0,0,0,0);vtx(x+w,y,ca,a,0,0,0,0);vtx(x+w,y+h,cb,a,0,0,0,0);vtx(x,y,ca,a,0,0,0,0);vtx(x+w,y+h,cb,a,0,0,0,0);vtx(x,y+h,cb,a,0,0,0,0);return}
+      const c=col(f);vtx(x,y,c,a,0,0,0,0);vtx(x+w,y,c,a,0,0,0,0);vtx(x+w,y+h,c,a,0,0,0,0);vtx(x,y,c,a,0,0,0,0);vtx(x+w,y+h,c,a,0,0,0,0);vtx(x,y+h,c,a,0,0,0,0)},
+    arc(x,y,r){this._c=1;this._cx=x;this._cy=y;this._rx=r;this._ry=r},
+    ellipse(x,y,rx,ry){this._c=1;this._cx=x;this._cy=y;this._rx=rx;this._ry=ry},
+    createLinearGradient(x0,y0,x1,y1){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
+      let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}},
+    createRadialGradient(){return{addColorStop(){}}},
+    flush(){if(lastPL!==PL)quality();pcpFrame(smN);
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,V.subarray(0,n*10),gl.STREAM_DRAW);
+      gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);
+      // 1) Schattenkarte aus Sonnensicht (Tiefe; Neigungs-Bias gegen Streifen)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,smF);gl.viewport(0,0,smN,smN);gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,2);gl.useProgram(sp.p);gl.uniformMatrix4fv(sp.u.M,false,S);gl.drawArrays(gl.TRIANGLES,0,n);gl.disable(gl.POLYGON_OFFSET_FILL);
+      // 2) Höhenkarte von oben, danach Mipmaps
+      gl.bindFramebuffer(gl.FRAMEBUFFER,hmF);gl.viewport(0,0,PCP_AO_W,PCP_AO_H);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(hp.p);gl.uniformMatrix4fv(hp.u.M,false,T);gl.drawArrays(gl.TRIANGLES,0,n);
+      gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,hmT);gl.generateMipmap(gl.TEXTURE_2D);
+      // 3) Szene beleuchtet
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);
+      gl.useProgram(mp.p);gl.uniform1f(u.D,D);gl.uniform2f(u.r,cv.clientWidth||cv.width,cv.clientHeight||cv.height);gl.uniformMatrix4fv(u.S,false,S);
+      gl.uniform3f(u.E,camX,camY+CH,-D);gl.uniform4fv(u.AR,PCP_AR);gl.drawArrays(gl.TRIANGLES,0,n);n=0}};
+  return o}
+// Pro Bild: Schatten- und AO-Ausschnitt in absoluten Streckenkoordinaten (Strecke + z) auf ganze Texel einrasten
+function pcpFrame(sm){const d=st?st.dist:0,B=PCP_B,tx=2*B.hx/sm,ty=2*B.hy/sm,
+    ox=Math.round((B.cx+d*B.ex[2])/tx)*tx-d*B.ex[2],oy=Math.round((B.cy+d*B.ey[2])/ty)*ty-d*B.ey[2];
+  PCP_MS[12]=-ox/B.hx;PCP_MS[13]=-oy/B.hy;
+  const AL=PCP_AO_Z[1]-PCP_AO_Z[0],tz=AL/PCP_AO_H,z0=Math.round((PCP_AO_Z[0]+d)/tz)*tz-d;PCP_MT[13]=-2*z0/AL-1;PCP_AR[1]=z0}
 // ===== Setup: Canvas, GPU/CPU-Auswahl =====
-const cv=document.getElementById('c');let ctx,GLM=false;
-{let want=true;try{want=localStorage.getItem('gr-2d')!=='1'}catch(e){}
- if(want)try{const g=cv.getContext('webgl',{alpha:false,antialias:true,premultipliedAlpha:false});if(g){ctx=makeGL(g,cv);GLM=true}}catch(e){GLM=false}
+let cv=document.getElementById('c'),ctx,GLM=false;
+{let want=true,pc=false;try{want=localStorage.getItem('gr-2d')!=='1';pc=localStorage.getItem('gr-pcp')==='1'}catch(e){}
+ // Grafik-PC Plus braucht WebGL2; klappt es nicht, frische Leinwand und weiter wie bisher
+ if(want&&pc)try{const g=cv.getContext('webgl2',{alpha:false,antialias:true,premultipliedAlpha:false});if(g){ctx=makeGLP(g,cv);GLM=PCP=true}}
+   catch(e){GLM=PCP=false;const c2=cv.cloneNode();cv.replaceWith(c2);cv=c2}
+ if(want&&!GLM)try{const g=cv.getContext('webgl',{alpha:false,antialias:true,premultipliedAlpha:false});if(g){ctx=makeGL(g,cv);GLM=true}}catch(e){GLM=false}
  if(!GLM)ctx=cv.getContext('2d')}
 const $=id=>document.getElementById(id);
 let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
+if(PCP)HQ=true; // Grafik-PC Plus baut auf Grafik+ (S0) auf
 let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
 const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
 const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
@@ -240,8 +475,9 @@ const CAM_X_FOLLOW=.85,CAM_X_MAX=1.3,CAM_X_RATE=10,CAM_Y_RATE=9; // Anteil der S
 let CV=0;
 // Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
 // Folge: ein Ergebnis von P nur kurz benutzen, nie über Bilder hinweg speichern (nach 8192 weiteren Aufrufen wird es überschrieben).
-const PR=[];for(let i=0;i<8192;i++)PR.push([0,0]);let pri=0;
+const PR=[];for(let i=0;i<8192;i++)PR.push(PCP?[0,0,0,0,0,0]:[0,0]);let pri=0;
 function P(x,y,z){const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x-camX+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
+if(PCP)P=P_PC; // Grafik-PC Plus: merkt sich zusätzlich die Weltposition
 const ZS=[-4.3,-2,-1,0,2,4,7,10,14,19,25,32,40,50,62,80,105,140,185];
 const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
 function hsh(n){const v=Math.sin(n*127.1)*43758.5453;return v-Math.floor(v)}
@@ -261,6 +497,7 @@ function fogc(col){const k=Math.round(FOGK*20)/20;if(!k)return col;const key=col
   let r,g,b;if(col[0]==='#'){const n=parseInt(col.slice(1),16);r=n>>16;g=n>>8&255;b=n&255}else{[r,g,b]=col.match(/\d+/g).map(Number)}
   v=`rgb(${Math.round(r+(196-r)*k)},${Math.round(g+(207-g)*k)},${Math.round(b+(217-b)*k)})`;FC.set(key,v);return v}
 function quad(a,b,c,d,col){ctx.fillStyle=FOGK?fogc(col):col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
+if(PCP)quad=quad_PC; // Grafik-PC Plus: Dunst rechnet der Shader, Weltposition geht direkt mit
 const SC=new Map();
 function shade(hex,f){const k=hex+f;let v=SC.get(k);if(v)return v;v=shade0(hex,f);SC.set(k,v);return v}
 function shade0(hex,f){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;const t=f<0?0:255,p=Math.abs(f);r=Math.round(r+(t-r)*p);g=Math.round(g+(t-g)*p);b=Math.round(b+(t-b)*p);return`rgb(${r},${g},${b})`}
@@ -269,10 +506,10 @@ function box(x,y,z,w,h,d,col){
   const x0=x-w/2,x1=x+w/2,y1=y+h,z1=z+d,p0=P(x0,y,z),p1=P(x1,y,z);
   const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4)return;
   const big=LOD===0&&z<(GLM?45:28)*DX&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
-  if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),shade(col,.32),e);
+  if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),PCP?col:shade(col,.32),e); // PC Plus: Flächen ohne aufgemalte Helligkeit, das macht das Licht
   // Seitenwand sichtbar? Ein Rand zeigt zur Kamera, wenn sein hinteres Ende im Bild weiter zur Mitte liegt als das vordere. Gilt auch in Kurven und mit seitlich versetzter Kamera (vorher nur: Block links/rechts der Bildmitte).
-  if(f1[0]>p1[0]+.3)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),shade(col,HQ?SUN_SIDE[0]:-.36),e);
-  if(f0[0]<p0[0]-.3)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),shade(col,HQ?SUN_SIDE[1]:-.36),e);
+  if(f1[0]>p1[0]+.3)qs(P(x1,y,z),P(x1,y1,z),P(x1,y1,z1),P(x1,y,z1),PCP?col:shade(col,HQ?SUN_SIDE[0]:-.36),e);
+  if(f0[0]<p0[0]-.3)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),PCP?col:shade(col,HQ?SUN_SIDE[1]:-.36),e);
   if(z>CL+1e-6)qs(p0,p1,P(x1,y1,z),P(x0,y1,z),col,e); // Schnittfläche an der vorderen Kante (z=CL) nicht zeichnen, sonst entsteht eine riesige Wand
 }
 
@@ -518,7 +755,7 @@ function devKey(e){if(e.key===' ')hold=true;if(e.key==='Escape'&&running&&st.dev
 function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=$('sec').hidden=!show;secUI()}
 function secUI(){$('sec').innerHTML='Sektion:<br>'+['Zufall','Gasse','Labyrinth'][FORCE]}
 function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
-$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('sec').onclick=()=>{FORCE=(FORCE+1)%3;secUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
+$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0');if(GLM)localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('sec').onclick=()=>{FORCE=(FORCE+1)%3;secUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
 // Vorwärtsbewegung: weich zwischen Stehen (0) und Laufen (1)
 const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
 // Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
@@ -527,8 +764,8 @@ function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco,st.pg])for(con
 function devCollide(o,p,switching,blocked,mv){if(st.god)return blocked;
   if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
 // FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
-// Anzeige: FPS · Rechenzeit Schnitt/Spitze (letzte 0,5 s) · Qualitätsstufe · GPU/CPU (+ = Grafik+)
-function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · S${QL} · ${GLM?'GPU':'CPU'}${HQ?'+':''}`;wmx=0}
+// Anzeige: FPS · Rechenzeit Schnitt/Spitze (letzte 0,5 s) · Qualitätsstufe (P0-P3 = Grafik-PC Plus) · GPU/CPU (+ = Grafik+, PC+ = Grafik-PC Plus)
+function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · ${PCP?'P'+PL:'S'+QL} · ${GLM?'GPU':'CPU'}${PCP?' PC+':HQ?'+':''}`;wmx=0}
 
 // ===== Steuerung =====
 function input(a){
@@ -573,7 +810,12 @@ const score=()=>Math.max(0,Math.floor(st.dist)+st.coins*COIN_POINTS-(st.pen||0))
 function toStart(){$('over').hidden=true;$('start').hidden=false;$('go').focus?.()}
 // Grafik+ umschalten (wird gespeichert)
 function hqUI(){$('hq').textContent='Grafik+: '+(HQ?'an':'aus')}
-$('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e){}hqUI()};hqUI();
+$('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e){}hqUI();
+  if(PCP&&!HQ){try{localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()}};hqUI(); // Grafik+ aus schaltet auch PC Plus aus
+// Grafik-PC Plus umschalten (wird gespeichert). Braucht einen anderen Grafik-Kontext (WebGL2), darum lädt die Seite neu
+function pcpUI(){let want=false;try{want=localStorage.getItem('gr-pcp')==='1'}catch(e){}$('pcp').textContent='Grafik-PC Plus: '+(PCP?'an':want?'nicht verfügbar':'aus')}
+$('pcp').onclick=()=>{try{if(localStorage.getItem('gr-pcp')==='1')localStorage.setItem('gr-pcp','0');else{localStorage.setItem('gr-pcp','1');localStorage.setItem('gr-hq','1');localStorage.setItem('gr-2d','0')}}catch(e){}location.reload()};pcpUI();
+if(matchMedia('(pointer:coarse)').matches&&!PCP)$('pcpBox').hidden=$('pcpNote').hidden=true; // nur für den Desktop-PC: am Handy bleibt das Menü wie bisher
 $('go').onclick=()=>begin(false);$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
 
 function crash(){
@@ -694,11 +936,13 @@ const CL=-3.8; // vordere Schnittkante in m (Kamera steht bei -4,6): so weit vor
 // ===== Szene zeichnen (Reihenfolge: hinten nach vorne) =====
 function draw(){const k=st&&st.shake>0?st.shake/SHAKE_TIME*SHAKE_AMP*U:0;
   if(!k)return drawScene();const ox=(Math.random()*2-1)*k,oy=(Math.random()*2-1)*k;cx+=ox;hy+=oy;gy+=oy;drawScene();cx-=ox;hy-=oy;gy-=oy}
+const SKY_C=['#5b84ad','#d4dde4','#a6b4c1','#7a7873']; // Himmel oben/unten, Silhouetten, Boden
 function drawScene(){
-  const g=ctx.createLinearGradient(0,0,0,hy);g.addColorStop(0,'#5b84ad');g.addColorStop(1,'#d4dde4');
+  const SKC=PCP?PCP_SKYC:SKY_C,g=ctx.createLinearGradient(0,0,0,hy);g.addColorStop(0,SKC[0]);g.addColorStop(1,SKC[1]); // PC Plus: warmer Abendhimmel
   ctx.fillStyle=g;ctx.fillRect(0,0,W,hy+1);
-  ctx.fillStyle='#a6b4c1';{const sh=CV*U*D*FAR_N*FAR_N/(FAR_N+D)*.8;for(let i=-3;i<17;i++){const w=W/14,h=(Math.sin(i*2.3)+1.4)*H*.07,xx=((i*w+sh)%(W+6*w)+W+6*w)%(W+6*w)-3*w;ctx.fillRect(xx,hy-h,w*.8,h)}}
-  ctx.fillStyle='#7a7873';ctx.fillRect(0,hy,W,H-hy);
+  ctx.fillStyle=SKC[2];{const sh=CV*U*D*FAR_N*FAR_N/(FAR_N+D)*.8;for(let i=-3;i<17;i++){const w=W/14,h=(Math.sin(i*2.3)+1.4)*H*.07,xx=((i*w+sh)%(W+6*w)+W+6*w)%(W+6*w)-3*w;ctx.fillRect(xx,hy-h,w*.8,h)}}
+  ctx.fillStyle=SKC[3];ctx.fillRect(0,hy,W,H-hy);
+  if(PCP)strip(-40,40,0,'#7a7873'); // PC Plus: Boden als beleuchtete Fläche (fängt Schatten und AO)
   const po=st?st.dist%1.6:0;
   for(const s of[-1,1]){
     strip(s*1.75,s*2.7,.25,'#8f8b84');sstrip(s*1.75,0,.25,'#5f5c57');strip(s*1.8,s*1.9,.252,'#c9a63a');
@@ -714,7 +958,7 @@ function drawScene(){
   ctx.lineWidth=Math.max(1.5,U*.025);ctx.lineJoin='round';for(const l of[-1,0,1])for(const r of[-.28,.28]){ctx.beginPath();for(let i=2;i<ZS.length;i++){const a=P(l+r,0,ZS[i]);i===2?ctx.moveTo(a[0],a[1]):ctx.lineTo(a[0],a[1])}ctx.stroke()}
   roofSea();farCity();if(HQ)haze();
   if(!st)return;
-  if(HQ&&LOD<2)hqShadows();
+  if(HQ&&LOD<2&&!PCP)hqShadows(); // PC Plus: echte Schatten statt aufgemalter
   itn=0;
   const sk=o=>{const e=o.z+o.d;return o.z<.1&&e>.1?.2:Math.max(o.z,CL)};
   for(const b of st.bld)itm(b.z+b.d+.01,b.z+b.d,Math.max(b.z,CL),0,b);
@@ -748,9 +992,9 @@ function drawScene(){
     let kf=1;const ko=it.o;if(it.z<CL+KEEP_FADE&&ko&&SIDE_ORD(it.k)&&typeof ko.x==='number'&&Math.abs(ko.x-camX)<KEEP_HW+KEEP_MARGIN&&camY+CH<(ko.top??ko.h??2.3)+KEEP_MARGIN)kf=Math.max(0,(it.z-CL)/KEEP_FADE);
     if(kf<.03)continue;ctx.globalAlpha=kf;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it)}
   FOGK=0;ctx.globalAlpha=1;
-  ctx.lineCap='butt';
+  ctx.lineCap='butt';PCC(4);
   for(const q of st.sp){if(q.z<CL)continue;const a=P(q.x,q.y,q.z),b=P(q.x-q.vx*.04,q.y-q.vy*.04,q.z-q.vz*.04);ctx.strokeStyle=`rgba(255,${190+(q.life*120|0)},80,${Math.min(1,q.life*4)})`;ctx.lineWidth=Math.max(1.5,U*.02*D/(q.z+D));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
-  if(HQ&&!LOD&&running&&!paused)speedLines();
+  PCC(0);if(HQ&&!LOD&&running&&!paused)speedLines();PCC(1);
   if(st.flash>0){ctx.fillStyle=`rgba(255,255,255,${st.flash*1.6})`;ctx.fillRect(0,0,W,H)}
 }
 // ===== Zeichenliste =====
@@ -777,14 +1021,15 @@ function drawItem(r){const o=r.o;switch(r.k){
   case 5:PA.k='bay';PA.i=r.a;PA.n=r.b;PA.a=PA.b=undefined;drawObs(o,PA);break;                      // Gerüst: Stützen
   case 6:if(r.u)ctx.globalAlpha*=.35;PA.k=r.v;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;                 // Gerüst: Ebene
   case 7:drawObs(o);break;
-  case 8:{const k=o.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+o.z));box(o.x,o.y,o.z,Math.max(.06,s),.32*k,.08*k,o.big?'#ffd84a':'#ffc21a');break} // Münze
-  case 9:{const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,o.life*.9)*Math.min(1,Math.max(0,(o.z+.3)/1.4));if(ctx.globalAlpha>=.02)blob(o.x,o.y,o.z,o.r*(o.m>1?1.8-o.life*.5:1),o.c||'#f4f7f8');ctx.globalAlpha=ga;break} // Dampf/Staub
+  case 8:{PCC(2);const k=o.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+o.z));box(o.x,o.y,o.z,Math.max(.06,s),.32*k,.08*k,o.big?'#ffd84a':'#ffc21a');PCC(1);break} // Münze (PC Plus: wirft Schatten, keine AO)
+  case 9:{PCC(3);const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,o.life*.9)*Math.min(1,Math.max(0,(o.z+.3)/1.4));if(ctx.globalAlpha>=.02)blob(o.x,o.y,o.z,o.r*(o.m>1?1.8-o.life*.5:1),o.c||'#f4f7f8');ctx.globalAlpha=ga;PCC(1);break} // Dampf/Staub (PC Plus: wirft nichts)
   case 10:drawPlayer();break;
   case 11:drawPigeon(o);break;
   case 12:drawWire(r.a,r.b);break;
   case 13:drawSpan(r.a,r.b);break}}
 // ===== Grafik+ =====
 function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
+if(PCP)poly=poly_PC;
 // Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
 function gravel(off){const b0=Math.round((st.dist-off)/1.3);ctx.globalAlpha=1;ctx.fillStyle='#71675b';ctx.beginPath();
   for(let i=0;i<GRAVEL_TIES;i++){const z=i*1.3-off-.35;for(let l=-1;l<=1;l++)for(let j=0;j<3;j++){const r=hsh((b0+i)*31+l*7+j*3),x=l+(r-.5)*.72,zz=z+(hsh((b0+i)*17+j+l*5)-.5)*.6,w=.04+r*.04;
@@ -808,9 +1053,9 @@ function hqShadows(){const far=SHADOW_DIST*DX;ctx.globalAlpha=1;
 // Viereck ohne Dunst-Umrechnung (für halbtransparente Farben)
 function aq(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill()}
 // Dunst am Horizont: zwei Verläufe (GPU-Modus kann pro Rechteck nur oben/unten)
-function haze(){const y0=hy-H*.1,ym=hy+H*.01,y1=hy+H*.09;ctx.globalAlpha=1;
-  let g=ctx.createLinearGradient(0,y0,0,ym);g.addColorStop(0,'rgba(214,224,232,0)');g.addColorStop(1,'rgba(214,224,232,.5)');ctx.fillStyle=g;ctx.fillRect(0,y0,W,ym-y0);
-  g=ctx.createLinearGradient(0,ym,0,y1);g.addColorStop(0,'rgba(214,224,232,.5)');g.addColorStop(1,'rgba(214,224,232,0)');ctx.fillStyle=g;ctx.fillRect(0,ym,W,y1-ym)}
+function haze(){const y0=hy-H*.1,ym=hy+H*.01,y1=hy+H*.09,c=PCP?'rgba(242,209,171,':'rgba(214,224,232,';ctx.globalAlpha=1; // PC Plus: warmer Dunst
+  let g=ctx.createLinearGradient(0,y0,0,ym);g.addColorStop(0,c+'0)');g.addColorStop(1,c+'.5)');ctx.fillStyle=g;ctx.fillRect(0,y0,W,ym-y0);
+  g=ctx.createLinearGradient(0,ym,0,y1);g.addColorStop(0,c+'.5)');g.addColorStop(1,c+'0)');ctx.fillStyle=g;ctx.fillRect(0,ym,W,y1-ym)}
 // Pfützen: fest verteilt je 11-m-Stück (hsh), spiegeln den Himmel. Drei Zeichenaufrufe für alle: Rand, Wasser, Glanz
 const PUX=[-2.2,-1,-.5,0,.5,1,2.2],PUC=['rgba(40,36,32,.5)','rgba(142,176,206,.9)','rgba(236,244,250,.7)'];
 function puddles(){const step=11,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*step,far=PUDDLE_DIST*DX,n=Math.ceil(far/step);ctx.globalAlpha=1;
@@ -898,6 +1143,7 @@ function fq(x,y,z,w,h,col){quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)
 let BT=null;
 function bq(col,a,b,c,d){(BT[col]||(BT[col]=[])).push(a,b,c,d)}
 function bflush(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){ctx.moveTo(L[i][0],L[i][1]);ctx.lineTo(L[i+1][0],L[i+1][1]);ctx.lineTo(L[i+2][0],L[i+2][1]);ctx.lineTo(L[i+3][0],L[i+3][1]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
+if(PCP)bflush=bflush_PC;
 function bwq(xs,y,z,h,d,col){bq(col,P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d))}
 function bfq(x,y,z,w,h,col){bq(col,P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z))}
 // ===== Häuser =====
@@ -1139,7 +1385,7 @@ function rbox(F,x,y,z,w,h,d,col){const m=F.m,w2=w/2,ey=camY+CH,e=LOD===0?'rgba(1
   for(let i=0;i<8;i++){const q=W8[i]=wp(F,x+(i&1?w2:-w2),y+(i&2?h:0),z+(i&4?d:0));S8[i]=P(q[0],q[1],q[2])}
   for(let f=0;f<6;f++){const k=RBF[f],a=RBA[f],A=W8[k[0]],C=W8[k[2]]; // Seitenmitte = Mitte der Diagonale
     if(RBN[f]*(m[a]*-(A[0]+C[0])/2+m[3+a]*(ey-(A[1]+C[1])/2)+m[6+a]*(-D-(A[2]+C[2])/2))<=0)continue;
-    qs(S8[k[0]],S8[k[1]],S8[k[2]],S8[k[3]],RBS[f]?shade(col,RBS[f]):col,e)}}
+    qs(S8[k[0]],S8[k[1]],S8[k[2]],S8[k[3]],RBS[f]&&!PCP?shade(col,RBS[f]):col,e)}}
 // Glied als dicker Strich zwischen zwei lokalen Punkten
 function rseg(F,a,b,t,col){const A=wp(F,a[0],a[1],a[2]),B=wp(F,b[0],b[1],b[2]),pa=P(A[0],A[1],A[2]),pb=P(B[0],B[1],B[2]);
   ctx.strokeStyle=col;ctx.lineWidth=t*U*D/(Math.max(A[2],B[2])+D);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(pa[0],pa[1]);ctx.lineTo(pb[0],pb[1]);ctx.stroke()}
@@ -1190,7 +1436,7 @@ function drawPlayer(){
   const p=st.p,{tw,nod}=stumblePose(p),x=p.x+(p.stun>0?Math.sin(st.t*18)*.07*Math.min(1,p.stun):0);
   const gr=groundAt(p.x),gnd=p.y<=gr+.02,q=Math.max(-1,Math.min(1,(p.sv||0)/LEAN_FULL_V));
   const sp=P(x,gr,0.1),sr=U*D/(0.1+D)*.32;
-  ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(sp[0],sp[1],sr,sr*.3,0,0,7);ctx.fill();
+  PCC(3);ctx.fillStyle=PCP?'rgba(0,0,0,.16)':'rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(sp[0],sp[1],sr,sr*.3,0,0,7);ctx.fill();PCC(1); // PC Plus: leichter, den Rest macht der echte Schatten
   const top=p.roll>0?drawSlider(p,x,q,tw,nod,gnd):drawRunner(p,x,q,tw,nod,gnd);ctx.lineCap='butt';
   if(p.stun>0)for(let i=0;i<3;i++){const a=st.t*6+i*2.09;box(x+Math.cos(a)*.38,top+.18+Math.sin(a*2)*.04,.3+Math.sin(a)*.3,.11,.11,.03,'#ffd84a')}
 }
@@ -1200,21 +1446,23 @@ let lt=performance.now();
 // Stufen (Anzeige S0-S3): S0 = Bildschirmtakt + alle Details, S1 = 60 FPS + alle Details,
 // S2 = 60 FPS ohne die teuren Grafik+-Effekte (Lichtkegel, Pfützen, Tauben), S3 = 60 FPS + weniger Details (LOD 1).
 // Reicht S3 nicht, sinkt nur noch die Auflösung (QS). Jede Stufe hat ihr eigenes Zeitbudget pro Bild (1000/Ziel-FPS).
+// Grafik-PC Plus (eigene Stufe darüber): P0-P3 senken nur Schattenkarte und Filter-Taps leicht, Ziel 90 FPS (siehe PCP_Q).
 let wmx=0,we=5,fn=0,LOD=0,QL=0,FX=false,fc2=0,fT=0,lastF=60,good=0,bad=0,cool=0,coolD=10000,upAt=-1e9;const QB=QS;
 const QL_MAX=3,CAP_MS=1000/60;
 let lr=0,tk=16.7,odd=0,acc=0;
 // Ziel-FPS einer Stufe: S0 = Bildschirmtakt (über ~95 Hz nur jedes 2. Bild), ab S1 höchstens 60
-const tfps=q=>{const hz=1000/tk;return q>=1?Math.min(60,hz):hz>95?hz/2:hz};
+// Grafik-PC Plus: jedes Bild bis 180 Hz, Ziel 90 FPS (bzw. Bildschirmtakt, falls kleiner). Reicht es nicht, erst P0 -> P3, dann Auflösung (S1-S3 nie)
+const tfps=q=>{const hz=1000/tk;return PCP?Math.min(PCP_FPS,hz):q>=1?Math.min(60,hz):hz>95?hz/2:hz};
 function setQL(q){QL=q;acc=0;good=bad=0}
 // runter: erst Stufe, dann Auflösung. Fällt es kurz nach dem Hochschalten wieder, länger warten (kein Hin und Her)
 function qDown(t){coolD=t-upAt<20000?Math.min(120000,coolD*2):10000;cool=t+coolD;
-  if(QL<QL_MAX)setQL(QL+1);else if(QS>.9){QS-=.1;needResize=true}good=bad=0}
+  if(PCP&&PL<PL_MAX)PL++;else if(!PCP&&QL<QL_MAX)setQL(QL+1);else if(QS>.9){QS-=.1;needResize=true}good=bad=0}
 // hoch: erst Auflösung zurück, dann Stufe
-function qUp(t){upAt=t;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(QL>0)setQL(QL-1);good=bad=0}
+function qUp(t){upAt=t;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(PCP&&PL>0)PL--;else if(!PCP&&QL>0)setQL(QL-1);good=bad=0}
 function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
   // Bildraten-Deckel (zählt Takte statt Zeit): ab S1 60 FPS (90 Hz -> 2 von 3 Bildern, 120 Hz -> jedes 2.), S0 wie bisher
   if(QL>=1&&tk<15){acc+=tk;if(acc<CAP_MS-tk*.5-.5){requestAnimationFrame(loop);return}acc=Math.max(-CAP_MS,acc-CAP_MS)}
-  else if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
+  else if(tk<(PCP?5.6:10.5)&&(odd^=1)){requestAnimationFrame(loop);return}
   if(needResize){needResize=false;resize()}
   LOD=QL>=3?1:0;FX=HQ&&QL<2;DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ?FAR_HQ:FAR_N;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
@@ -1223,9 +1471,9 @@ if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g
   const w=performance.now()-t0;we+=(w-we)*.05;if(w>wmx)wmx=w;
   fc2++;if(t-fT>500){lastF=Math.round(fc2*1000/(t-fT));devFPS(lastF);fc2=0;fT=t}
   // alle ~90 Bilder prüfen: 2x hintereinander zu langsam -> runter; ~6x mit genug Luft fürs nächsthöhere Budget -> hoch
-  if(++fn>90){fn=0;const tf=tfps(QL),act=running&&!paused,slow=we>1000/tf*.85||act&&lastF<tf*.9&&lastF>tf*.4;
+  if(++fn>90){fn=0;const tf=tfps(QL),act=running&&!paused,slow=we>1000/tf*.85||act&&lastF<tf*.9&&lastF>tf*(PCP?.2:.4);
     if(slow){good=0;if(++bad>=2)qDown(t)}
-    else{bad=0;const ok=lastF>=tf*.95&&t>cool&&(QS<QB-.01?we<1000/tf*.6:QL>0&&we<1000/tfps(QL-1)*.7);
+    else{bad=0;const ok=lastF>=tf*.95&&t>cool&&(QS<QB-.01?we<1000/tf*.6:PCP?PL>0&&we<1000/tf*.6:QL>0&&we<1000/tfps(QL-1)*.7);
       if(!ok)good=0;else if(++good>=6)qUp(t)}}
   requestAnimationFrame(loop)}
 function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;devUI(st.dev);godUI();$('pause').hidden=st.dev}else reset();showBest();lt=performance.now();requestAnimationFrame(loop)}
