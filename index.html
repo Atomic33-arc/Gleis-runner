@@ -67,10 +67,10 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
       <p id="bestStart" style="font-weight:700"></p>
       <button id="go">Los geht's</button><br>
       <button id="dev" class="sec">Entwicklermodus</button><br>
-      <button id="hq" class="sec">Grafik+: aus</button><span id="pcpBox"><br>
-      <button id="pcp" class="sec">Grafik-PC Plus: aus</button></span>
+      <button id="hq" class="sec">Grafik+: aus</button><br>
+      <button id="pcp" class="sec">Grafik-PC Plus: aus</button>
       <p style="font-size:13px;color:#5a6875;margin-top:8px">Entwicklermodus: unverwundbar, mit God-Mode-Knopf läufst du durch alles durch, du läufst nur, solange du die Leertaste oder den runden Knopf unten links hältst – mit dem anderen Finger kannst du dabei wischen. Esc = zurück.</p>
-      <p id="pcpNote" style="font-size:13px;color:#5a6875;margin-top:4px">Grafik-PC Plus: Abendlicht mit echten Schatten, nur für starke PCs. Lädt die Seite neu.</p>
+      <p style="font-size:13px;color:#5a6875;margin-top:4px">Grafik-PC Plus: Abendlicht mit echten Schatten. Lädt die Seite neu.</p>
     </div>
   </div>
   <div class="ov" id="over" hidden>
@@ -214,14 +214,14 @@ function makeGL(gl,cv){
     createLinearGradient(x0,y0,x1,y1){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
       let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}},
     createRadialGradient(){return{addColorStop(){}}},
-    flush(){gl.viewport(0,0,cv.width,cv.height);gl.uniform2f(uR,cv.width/(cv.width/cv.clientWidth||1),cv.height/(cv.height/cv.clientHeight||1));
+    flush(){gl.viewport(0,0,cv.width,cv.height);gl.uniform2f(uR,W||cv.width,H||cv.height); // Größe aus resize(): clientWidth hier zu lesen erzwingt nach jeder DOM-Änderung (Punktestand) ein Layout
       gl.bufferData(gl.ARRAY_BUFFER,V.subarray(0,n*6),gl.STREAM_DRAW);gl.drawArrays(gl.TRIANGLES,0,n);n=0}};
   // Kreis: Sinus/Kosinus je Feinheit nur einmal berechnen, Ecken direkt in den Puffer (Optimierung)
   const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
   function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
   const f0=o.fill;o.fill=function(){if(this._c){this._c=0;circ(this._cx,this._cy,this._rx,this._ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
   return o}
-// ===== Grafik-PC Plus: Licht & Schatten (eigene Stufe über S0, nur Desktop mit WebGL2) =====
+// ===== Grafik-PC Plus: Licht & Schatten (eigene Stufe über S0, alle Geräte mit WebGL2) =====
 // Nur Licht und Schatten: Sonne mit Shadow Map (nah am Werfer scharf, weiter weg weich), Himmelslicht (Hemisphere),
 // Ambient Occlusion, ACES-Tone-Mapping und sRGB. Alle anderen Modi laufen unverändert über makeGL.
 // Ablauf pro Bild: Die Szene entsteht wie im GPU-Modus als eine Dreiecksliste (Maler-Algorithmus, ein Puffer). Hier trägt jede Ecke
@@ -442,7 +442,7 @@ function makeGLP(gl,cv){
       gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,hmT);gl.generateMipmap(gl.TEXTURE_2D);
       // 3) Szene beleuchtet
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);
-      gl.useProgram(mp.p);gl.uniform1f(u.D,D);gl.uniform2f(u.r,cv.clientWidth||cv.width,cv.clientHeight||cv.height);gl.uniformMatrix4fv(u.S,false,S);
+      gl.useProgram(mp.p);gl.uniform1f(u.D,D);gl.uniform2f(u.r,W||cv.width,H||cv.height);gl.uniformMatrix4fv(u.S,false,S);
       gl.uniform3f(u.E,camX,camY+CH,-D);gl.uniform4fv(u.AR,PCP_AR);gl.drawArrays(gl.TRIANGLES,0,n);n=0}};
   return o}
 // Pro Bild: Schatten- und AO-Ausschnitt in absoluten Streckenkoordinaten (Strecke + z) auf ganze Texel einrasten
@@ -461,7 +461,8 @@ let cv=document.getElementById('c'),ctx,GLM=false;
 const $=id=>document.getElementById(id);
 let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
 if(PCP)HQ=true; // Grafik-PC Plus baut auf Grafik+ (S0) auf
-let QS=GLM?(matchMedia('(pointer:coarse)').matches?1.75:2):(matchMedia('(pointer:coarse)').matches?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
+const TOUCH=matchMedia('(pointer:coarse)').matches; // nur für die Start-Auflösung (Handy etwas niedriger), alle Grafikstufen gibt es überall
+let QS=GLM?(TOUCH?1.75:2):(TOUCH?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
 const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
 const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
 const D=4.6,FAR_N=80,FAR_HQ=125;let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
@@ -815,7 +816,6 @@ $('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e
 // Grafik-PC Plus umschalten (wird gespeichert). Braucht einen anderen Grafik-Kontext (WebGL2), darum lädt die Seite neu
 function pcpUI(){let want=false;try{want=localStorage.getItem('gr-pcp')==='1'}catch(e){}$('pcp').textContent='Grafik-PC Plus: '+(PCP?'an':want?'nicht verfügbar':'aus')}
 $('pcp').onclick=()=>{try{if(localStorage.getItem('gr-pcp')==='1')localStorage.setItem('gr-pcp','0');else{localStorage.setItem('gr-pcp','1');localStorage.setItem('gr-hq','1');localStorage.setItem('gr-2d','0')}}catch(e){}location.reload()};pcpUI();
-if(matchMedia('(pointer:coarse)').matches&&!PCP)$('pcpBox').hidden=$('pcpNote').hidden=true; // nur für den Desktop-PC: am Handy bleibt das Menü wie bisher
 $('go').onclick=()=>begin(false);$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
 
 function crash(){
