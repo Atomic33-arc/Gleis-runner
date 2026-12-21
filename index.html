@@ -242,7 +242,7 @@ const PCP_SUN=[.035,.27,.96],                  // Richtung zur Sonne (x rechts, 
       PCP_AO_CAP=1.5,PCP_AO_I=.62,             // Höhen über 1,5 m zählen wie 1,5 m; Stärke der AO
       PCP_FOG=[.95,.82,.67],PCP_FOG_Z=[38,95,.7], // warmer Dunst: Farbe, Beginn (m), Länge (m), Höchstwert
       PCP_SKYC=['#6a8fc0','#f2cda0','#c4a796','#b8a491'], // Himmel oben/unten, Silhouetten, Boden am Horizont (unbeleuchtet)
-      PCP_FPS=90;                              // Ziel-Bildrate
+      PCP_FPS=30;                              // Ziel-Bildrate (zugleich Obergrenze)
 // Automatische Stufen P0-P3 (Anzeige im Entwicklermodus): Schattenkarte in px, Taps der Blockersuche / des weichen Filters.
 // Reicht P3 nicht, sinkt danach die Auflösung (wie bei S0-S3).
 const PCP_Q=[{sm:4096,nb:16,np:32},{sm:4096,nb:12,np:20},{sm:2048,nb:8,np:14},{sm:2048,nb:6,np:9}],PL_MAX=PCP_Q.length-1;
@@ -1446,12 +1446,12 @@ let lt=performance.now();
 // Stufen (Anzeige S0-S3): S0 = Bildschirmtakt + alle Details, S1 = 60 FPS + alle Details,
 // S2 = 60 FPS ohne die teuren Grafik+-Effekte (Lichtkegel, Pfützen, Tauben), S3 = 60 FPS + weniger Details (LOD 1).
 // Reicht S3 nicht, sinkt nur noch die Auflösung (QS). Jede Stufe hat ihr eigenes Zeitbudget pro Bild (1000/Ziel-FPS).
-// Grafik-PC Plus (eigene Stufe darüber): P0-P3 senken nur Schattenkarte und Filter-Taps leicht, Ziel 90 FPS (siehe PCP_Q).
+// Grafik-PC Plus (eigene Stufe darüber): P0-P3 senken nur Schattenkarte und Filter-Taps leicht, Ziel und Obergrenze 30 FPS (siehe PCP_Q).
 let wmx=0,we=5,fn=0,LOD=0,QL=0,FX=false,fc2=0,fT=0,lastF=60,good=0,bad=0,cool=0,coolD=10000,upAt=-1e9;const QB=QS;
-const QL_MAX=3,CAP_MS=1000/60;
+const QL_MAX=3;
 let lr=0,tk=16.7,odd=0,acc=0;
 // Ziel-FPS einer Stufe: S0 = Bildschirmtakt (über ~95 Hz nur jedes 2. Bild), ab S1 höchstens 60
-// Grafik-PC Plus: jedes Bild bis 180 Hz, Ziel 90 FPS (bzw. Bildschirmtakt, falls kleiner). Reicht es nicht, erst P0 -> P3, dann Auflösung (S1-S3 nie)
+// Grafik-PC Plus: höchstens 30 FPS (bzw. Bildschirmtakt, falls kleiner). Reicht es nicht, erst P0 -> P3, dann Auflösung (S1-S3 nie)
 const tfps=q=>{const hz=1000/tk;return PCP?Math.min(PCP_FPS,hz):q>=1?Math.min(60,hz):hz>95?hz/2:hz};
 function setQL(q){QL=q;acc=0;good=bad=0}
 // runter: erst Stufe, dann Auflösung. Fällt es kurz nach dem Hochschalten wieder, länger warten (kein Hin und Her)
@@ -1461,8 +1461,9 @@ function qDown(t){coolD=t-upAt<20000?Math.min(120000,coolD*2):10000;cool=t+coolD
 function qUp(t){upAt=t;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(PCP&&PL>0)PL--;else if(!PCP&&QL>0)setQL(QL-1);good=bad=0}
 function loop(t){const rd=t-lr;lr=t;if(rd>4&&rd<40)tk+=(rd-tk)*.1;
   // Bildraten-Deckel (zählt Takte statt Zeit): ab S1 60 FPS (90 Hz -> 2 von 3 Bildern, 120 Hz -> jedes 2.), S0 wie bisher
-  if(QL>=1&&tk<15){acc+=tk;if(acc<CAP_MS-tk*.5-.5){requestAnimationFrame(loop);return}acc=Math.max(-CAP_MS,acc-CAP_MS)}
-  else if(tk<(PCP?5.6:10.5)&&(odd^=1)){requestAnimationFrame(loop);return}
+  const CAP_MS=PCP?1000/PCP_FPS:1000/60;
+  if((PCP||QL>=1)&&tk<(PCP?CAP_MS-1:15)){acc+=tk;if(acc<CAP_MS-tk*.5-.5){requestAnimationFrame(loop);return}acc=Math.max(-CAP_MS,acc-CAP_MS)}
+  else if(tk<10.5&&(odd^=1)){requestAnimationFrame(loop);return}
   if(needResize){needResize=false;resize()}
   LOD=QL>=3?1:0;FX=HQ&&QL<2;DX=HQ&&!LOD?HQ_DETAIL:1;FAR=HQ?FAR_HQ:FAR_N;
   if(st){const d=st.dist;CV=.0026*(.55+.45*(.72*Math.sin(d*.009)+.28*Math.sin(d*.021+1.3)))}const raw=(t-lt)/1000,dt=Math.min(.05,raw);lt=t;
