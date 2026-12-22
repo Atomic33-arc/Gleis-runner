@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
 <title>Gleis-Runner</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#12202e">
@@ -44,6 +44,8 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;text-align:left;margin:14px auto 0;max-width:270px;font-size:15px}
 .keys b{font-family:Bungee,Impact,sans-serif;font-weight:400;color:#0b5fd6}
 </style>
+</head>
+<body>
 
 <div id="wrap">
   <canvas id="c"></canvas>
@@ -86,15 +88,20 @@ button:focus-visible{outline:3px solid #0b5fd6;outline-offset:3px}
 
 <script>
 {
-/* Gleis-Runner – Aufräumen Teil 1 erledigt: tote Funktionen raus (Fassadenbilder, alter Dunst, Blatt-Funktion), Abschnitte beschriftet.
-   Teil 2: Hitboxen in der Tabelle OT, lange Objekte über OT[..].chunk zerlegt, Streckenbau läuft über gemeinsame Bausteine.
-   Noch offen:
-   1. (erledigt) Hindernistypen als eine Tabelle (Maße, Hitbox, Begehbarkeit, Zeichnen) statt verstreuter if-Ketten in update/groundAt/drawObs
-   2. Lange Objekte (Zug, Gerüst, Vordach, Anbau) zentral in Stücke zerlegen statt je eigene Sonderfälle in draw()
-   3. (erledigt) Streckenbau zusammenführen: spawnRow, Abschnitte (PAT) und Seitenspuren (spawnSide) mit gemeinsamen Helfern
-   4. (erledigt) Spielwerte als benannte Konstanten im Block „Einstellungen“ (Zeichen-Maße bleiben vorerst als Zahlen)
-   5. (erledigt) Entwicklermodus-Code im Abschnitt „Entwicklermodus“ gebündelt */
-// ===== Einstellungen (Spielwerte an einer Stelle) =====
+/* Gleis-Runner. Alles in einer Datei, Aufbau:
+    1. Einstellungen (Spielwerte und Zeichenwerte)
+    2. Grafik: WebGL-Übersetzer (GPU und Grafik-PC Plus)
+    3. Start der Grafik: Leinwand, GPU/CPU-Wahl, Bildgröße
+    4. Projektion und Grundformen (3D -> Bildschirm)
+    5. Spielzustand und Streckenbau
+    6. Spiellogik: Bewegung, Kollision, Effekte
+    7. Szene zeichnen: Reihenfolge, Umgebung, Häuser, Hindernisse
+    8. Spielfigur
+    9. Steuerung, Menü und Entwicklermodus
+   10. Hauptschleife, Qualitätsstufen, Vorladen, Start
+   Abschnitt suchen: nach „##“ und der Nummer. */
+
+// ## 1 ═════ Einstellungen (Spielwerte und Zeichenwerte) ═════
 // Tempo & Punkte
 const START_SPEED=12,MAX_SPEED=20,SPEED_GAIN=.003,      // Tempo in m/s, Zuwachs pro gelaufenem Meter
       COIN_POINTS=10,BIG_COIN_VALUE=5,                  // Punkte je Münze, Wert einer großen Münze
@@ -170,12 +177,47 @@ const RUN_LEAN=.16,         // Vorlage des Oberkörpers beim Rennen
       AIR_LEG_TRAIL=.35,    // und Beine ziehen hinterher
       SLIDE_TURN=.7,        // Spurwechsel beim Rutschen: seitlich rüberdrehen
       SLIDE_TILT=.12;       // und leicht auf die Seite kippen
-// ===== Grafik: WebGL-Übersetzer (GPU-Modus) =====
+// Grafik-PC Plus: Licht, Schatten, AO, Dunst, Bildrate
+const PCP_SUN=[.035,.27,.96],                  // Richtung zur Sonne (x rechts, y hoch, z nach vorn): tief von vorn, leicht rechts -> lange Schatten zur Kamera
+      PCP_SUN_COL=[1,.7,.42],PCP_SUN_I=3.6,    // warme Abendsonne: Farbe, Stärke
+      PCP_SKY=[.52,.62,.88],PCP_GND=[.8,.58,.4],PCP_AMB_I=.9, // Himmelslicht: von oben kühl, vom Boden warm zurückgeworfen (Schatten nie schwarz)
+      PCP_EXPO=1.4,                            // Belichtung vor dem Tone Mapping
+      PCP_PEN=.035,PCP_PEN_MAX=.4,             // Halbschatten: Randbreite (m) je m Abstand Werfer–Empfänger, weichster Rand (m)
+      PCP_SH_Z=[-5,70],PCP_SH_X=8.5,PCP_SH_Y=14, // Schattenbereich um den Spieler (m): von/bis vorn, halbe Breite, Höhe der Empfänger
+      PCP_AO_Z=[-5,59],PCP_AO_X=9.6,PCP_AO_W=512,PCP_AO_H=2048, // AO-Höhenkarte: Bereich (m), Auflösung
+      PCP_AO_CAP=1.5,PCP_AO_I=.62,             // Höhen über 1,5 m zählen wie 1,5 m; Stärke der AO
+      PCP_FOG=[.95,.82,.67],PCP_FOG_Z=[38,95,.7], // warmer Dunst: Farbe, Beginn (m), Länge (m), Höchstwert
+      PCP_SKYC=['#6a8fc0','#f2cda0','#c4a796','#b8a491'], // Himmel oben/unten, Silhouetten, Boden am Horizont (unbeleuchtet)
+      PCP_FPS=30;                              // Ziel-Bildrate (zugleich Obergrenze)
+// Automatische Stufen P0-P3 (Anzeige im Entwicklermodus): Schattenkarte in px, Taps der Blockersuche / des weichen Filters.
+// Reicht P3 nicht, sinkt danach die Auflösung (wie bei S0-S3).
+const PCP_Q=[{sm:4096,nb:16,np:32},{sm:4096,nb:12,np:20},{sm:2048,nb:8,np:14},{sm:2048,nb:6,np:9}],PL_MAX=PCP_Q.length-1;
+// Kamera & Sichtweite
+const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
+const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
+const PHONE_CH=4.2,PHONE_HORIZON=.4; // Handy hochkant: Kamerahöhe (m) und Lage des Horizonts (Anteil der Bildhöhe)
+const D=4.6,FAR_N=80,FAR_HQ=125;
+let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
+const CAM_X_FOLLOW=.85,CAM_X_MAX=1.3,CAM_X_RATE=10,CAM_Y_RATE=9; // Anteil der Spielerposition, Folge-Tempo (höher = enger, aber immer noch weich)
+const CL=-3.8; // vordere Schnittkante in m (Kamera steht bei -4,6): so weit vorn, dass Objekte nicht mehr sichtbar abgeschnitten werden
+
+// ## 2 ═════ Grafik: WebGL-Übersetzer (GPU und Grafik-PC Plus) ═════
+// --- Grafik: WebGL-Übersetzer (GPU-Modus) ---
+// Gemeinsame Helfer beider Übersetzer
+function compileShader(gl,type,src){const o=gl.createShader(type);gl.shaderSource(o,src);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o}
+function parseColor(s){ // '#rgb', '#rrggbb' oder 'rgb(a)(...)' -> [r,g,b,a] mit 0..1
+  if(s[0]==='#'){let h=s.slice(1);if(h.length===3)h=h.split('').map(x=>x+x).join('');const v=parseInt(h,16);return[(v>>16)/255,(v>>8&255)/255,(v&255)/255,1]}
+  const m=s.match(/[\d.]+/g).map(Number);return[m[0]/255,m[1]/255,m[2]/255,m.length>3?m[3]:1]}
+const CIRCLES=[]; // Sinus/Kosinus je Feinheit nur einmal berechnen
+function circleTable(N){let t=CIRCLES[N];if(!t){t=CIRCLES[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
+const circleSteps=(rx,ry)=>Math.max(10,Math.min(32,(rx+ry)|0));
+function linearGradient(y0,y1,col){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
+  let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}}
+
 function makeGL(gl,cv){
   const vs=`attribute vec2 p;attribute vec4 c;uniform vec2 r;varying vec4 v;void main(){v=c;gl_Position=vec4(p.x/r.x*2.-1.,1.-p.y/r.y*2.,0,1);}`,
         fs=`precision mediump float;varying vec4 v;void main(){gl_FragColor=v;}`;
-  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
-  const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
+  const pr=gl.createProgram();gl.attachShader(pr,compileShader(gl,gl.VERTEX_SHADER,vs));gl.attachShader(pr,compileShader(gl,gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw 'link';gl.useProgram(pr);
   const buf=gl.createBuffer(),aP=gl.getAttribLocation(pr,'p'),aC=gl.getAttribLocation(pr,'c'),uR=gl.getUniformLocation(pr,'r');
   gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(aP);gl.enableVertexAttribArray(aC);
@@ -183,17 +225,15 @@ function makeGL(gl,cv){
   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
   let V=new Float32Array(6*60000),n=0;const CC=new Map();
   function col(s){if(typeof s!=='string')return[0,0,0,1];let c=CC.get(s);if(c)return c;
-    if(s[0]==='#'){let h=s.slice(1);if(h.length===3)h=h.split('').map(x=>x+x).join('');const v=parseInt(h,16);c=[(v>>16)/255,(v>>8&255)/255,(v&255)/255,1]}
-    else{const m=s.match(/[\d.]+/g).map(Number);c=[m[0]/255,m[1]/255,m[2]/255,m.length>3?m[3]:1]}
-    if(CC.size>4000)CC.clear();CC.set(s,c);return c}
+    c=parseColor(s);if(CC.size>4000)CC.clear();CC.set(s,c);return c}
   function grow(){const N=new Float32Array(V.length*2);N.set(V);V=N}
   function vtx(x,y,c,a){if(n*6+6>V.length)grow();const i=n*6;V[i]=x;V[i+1]=y;V[i+2]=c[0];V[i+3]=c[1];V[i+4]=c[2];V[i+5]=c[3]*a;n++}
   let PX=new Float32Array(8192),pn=0,SS=new Int32Array(1024),SK=new Uint8Array(1024),sn=0; // Pfadpunkte (x,y), Start je Teilpfad, geschlossen?
   function pt(x,y){if(2*pn+2>PX.length){const a=new Float32Array(PX.length*2);a.set(PX);PX=a}PX[2*pn]=x;PX[2*pn+1]=y;pn++}
   function tri(a,b,d,c,al){vtx(a[0],a[1],c,al);vtx(b[0],b[1],c,al);vtx(d[0],d[1],c,al)}
-  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,
+  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,
     // Optimierung: Pfade als flache Zahlenlisten (wiederverwendet) statt neuer Objekte/Arrays pro Punkt – weniger Müll, weniger GC-Ruckler
-    setTransform(){},save(){},restore(){},clip(){},drawImage(){},
+    setTransform(){},
     beginPath(){pn=0;sn=0;this._c=0},
     moveTo(x,y){if(sn>=SS.length){const a=new Int32Array(SS.length*2);a.set(SS);SS=a;const b=new Uint8Array(SK.length*2);b.set(SK);SK=b}SS[sn]=pn;SK[sn]=0;sn++;pt(x,y)},
     lineTo(x,y){if(!sn)return this.moveTo(x,y);pt(x,y)},
@@ -212,17 +252,14 @@ function makeGL(gl,cv){
       const c=col(f);tri([x,y],[x+w,y],[x+w,y+h],c,a);tri([x,y],[x+w,y+h],[x,y+h],c,a)},
     arc(x,y,r){this._c=1;this._cx=x;this._cy=y;this._rx=r;this._ry=r},
     ellipse(x,y,rx,ry){this._c=1;this._cx=x;this._cy=y;this._rx=rx;this._ry=ry},
-    createLinearGradient(x0,y0,x1,y1){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
-      let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}},
-    createRadialGradient(){return{addColorStop(){}}},
+    createLinearGradient(x0,y0,x1,y1){return linearGradient(y0,y1,col)},
     flush(){gl.viewport(0,0,cv.width,cv.height);gl.uniform2f(uR,W||cv.width,H||cv.height); // Größe aus resize(): clientWidth hier zu lesen erzwingt nach jeder DOM-Änderung (Punktestand) ein Layout
       gl.bufferData(gl.ARRAY_BUFFER,V.subarray(0,n*6),gl.STREAM_DRAW);gl.drawArrays(gl.TRIANGLES,0,n);n=0}};
-  // Kreis: Sinus/Kosinus je Feinheit nur einmal berechnen, Ecken direkt in den Puffer (Optimierung)
-  const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
-  function circ(x,y,rx,ry,c,a){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
+  // Kreis: Ecken direkt in den Puffer
+  function circ(x,y,rx,ry,c,a){const N=circleSteps(rx,ry),t=circleTable(N);for(let i=0;i<2*N;i+=2){vtx(x,y,c,a);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a)}}
   const f0=o.fill;o.fill=function(){if(this._c){this._c=0;circ(this._cx,this._cy,this._rx,this._ry,col(this.fillStyle),this.globalAlpha);return}f0.call(this)};
   return o}
-// ===== Grafik-PC Plus: Licht & Schatten (eigene Stufe über S0, alle Geräte mit WebGL2) =====
+// --- Grafik-PC Plus: Licht & Schatten (eigene Stufe über S0, alle Geräte mit WebGL2) ---
 // Nur Licht und Schatten: Sonne mit Shadow Map (nah am Werfer scharf, weiter weg weich), Himmelslicht (Hemisphere),
 // Ambient Occlusion, ACES-Tone-Mapping und sRGB. Alle anderen Modi laufen unverändert über makeGL.
 // Ablauf pro Bild: Die Szene entsteht wie im GPU-Modus als eine Dreiecksliste (Maler-Algorithmus, ein Puffer). Hier trägt jede Ecke
@@ -233,20 +270,6 @@ function makeGL(gl,cv){
 //   2. Höhenkarte von oben (für die AO, mit Mipmaps = weich gemittelt, kein Rauschen).
 //   3. Szene beleuchtet zeichnen.
 let PCP=false; // Grafik-PC Plus aktiv (nur mit WebGL2 im GPU-Modus, wird beim Start gesetzt)
-const PCP_SUN=[.035,.27,.96],                  // Richtung zur Sonne (x rechts, y hoch, z nach vorn): tief von vorn, leicht rechts -> lange Schatten zur Kamera
-      PCP_SUN_COL=[1,.7,.42],PCP_SUN_I=3.6,    // warme Abendsonne: Farbe, Stärke
-      PCP_SKY=[.52,.62,.88],PCP_GND=[.8,.58,.4],PCP_AMB_I=.9, // Himmelslicht: von oben kühl, vom Boden warm zurückgeworfen (Schatten nie schwarz)
-      PCP_EXPO=1.4,                            // Belichtung vor dem Tone Mapping
-      PCP_PEN=.035,PCP_PEN_MAX=.4,             // Halbschatten: Randbreite (m) je m Abstand Werfer–Empfänger, weichster Rand (m)
-      PCP_SH_Z=[-5,70],PCP_SH_X=8.5,PCP_SH_Y=14, // Schattenbereich um den Spieler (m): von/bis vorn, halbe Breite, Höhe der Empfänger
-      PCP_AO_Z=[-5,59],PCP_AO_X=9.6,PCP_AO_W=512,PCP_AO_H=2048, // AO-Höhenkarte: Bereich (m), Auflösung
-      PCP_AO_CAP=1.5,PCP_AO_I=.62,             // Höhen über 1,5 m zählen wie 1,5 m; Stärke der AO
-      PCP_FOG=[.95,.82,.67],PCP_FOG_Z=[38,95,.7], // warmer Dunst: Farbe, Beginn (m), Länge (m), Höchstwert
-      PCP_SKYC=['#6a8fc0','#f2cda0','#c4a796','#b8a491'], // Himmel oben/unten, Silhouetten, Boden am Horizont (unbeleuchtet)
-      PCP_FPS=30;                              // Ziel-Bildrate (zugleich Obergrenze)
-// Automatische Stufen P0-P3 (Anzeige im Entwicklermodus): Schattenkarte in px, Taps der Blockersuche / des weichen Filters.
-// Reicht P3 nicht, sinkt danach die Auflösung (wie bei S0-S3).
-const PCP_Q=[{sm:4096,nb:16,np:32},{sm:4096,nb:12,np:20},{sm:2048,nb:8,np:14},{sm:2048,nb:6,np:9}],PL_MAX=PCP_Q.length-1;
 let PL=0;
 // Selbstleuchtende Farben (Fenster, Laternen, Lichterketten, Leuchtreklame, Scheinwerfer): werden nicht abgedunkelt und werfen keinen Schatten
 const PCP_EMIT=new Set(['#f0d38c','#d9c48e','rgba(255,196,110,.22)','#fff1c2','#f1e3ae','#ffe7a8','rgba(255,214,140,.2)','rgba(255,228,170,.1)',
@@ -262,18 +285,6 @@ const PCP_B=(()=>{const m=Math.hypot(...PCP_SUN),L=PCP_SUN.map(v=>v/m),q=Math.hy
   const X=[-PCP_SH_X,PCP_SH_X],Y=[0,PCP_SH_Y],ax=ext(ex,X,Y,PCP_SH_Z),ay=ext(ey,X,Y,PCP_SH_Z),
         az=ext(L,[-14,14],[0,32],[PCP_SH_Z[0]-2,PCP_SH_Z[1]+70]),lzMax=az[1]+6; // Tiefe: auch Werfer weiter vorn (zur Sonne hin) erfassen
   return{L,ex,ey,cx:(ax[0]+ax[1])/2,cy:(ay[0]+ay[1])/2,hx:(ax[1]-ax[0])/2+.5,hy:(ay[1]-ay[0])/2+.5,lzMax,dz:lzMax-az[0]}})();
-// Weltposition zu einem Bildpunkt: P_PC legt sie an seinem Ergebnis ab (r[2..4], r[5] = px je m) und trägt den Ring-Index in PCH ein
-const PCH=new Int32Array(1<<17).fill(-1),pkey=(x,y)=>(Math.imul((x*1024)|0,73856093)^Math.imul((y*1024)|0,19349663))>>>15;
-function P_PC(x,y,z){if(z<CL)z=CL;const s=D/(z+D),zz=z>0?z:0,i=pri,r=PR[i],k=U*s;pri=(i+1)&8191;
-  r[0]=cx+(x-camX+CV*zz*zz)*k;r[1]=hy+(gy-hy)*s-(y-camY)*k;r[2]=x;r[3]=y;r[4]=z;r[5]=k;PCH[pkey(r[0],r[1])]=i;return r}
-// Schnellwege für die häufigsten Zeichenhelfer (quad, poly, bflush): Weltposition direkt mitgeben statt über den Bildpunkt suchen
-const pcMt=a=>ctx.moveTo(a[0],a[1],a[2],a[3],a[4],a[5]),pcLt=a=>ctx.lineTo(a[0],a[1],a[2],a[3],a[4],a[5]);
-function quad_PC(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();pcMt(a);pcLt(b);pcLt(c);pcLt(d);ctx.closePath();ctx.fill()}
-function poly_PC(a){pcMt(a[0]);for(let i=1;i<a.length;i++)pcLt(a[i]);ctx.closePath()}
-function bflush_PC(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){pcMt(L[i]);pcLt(L[i+1]);pcLt(L[i+2]);pcLt(L[i+3]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
-function pcpFind(x,y){let i=PCH[pkey(x,y)],e;if(i>=0){e=PR[i];if(e[0]===x&&e[1]===y)return e}
-  for(let k=0,j=pri;k<8192;k++){j=(j-1)&8191;e=PR[j];if(e[0]===x&&e[1]===y)return e} // selten: Eintrag in PCH überschrieben
-  return null}
 // --- Shader ---
 const PCP_VS=`#version 300 es
 in vec2 p;in vec4 c;in vec4 w;uniform vec2 r;uniform float D;out vec4 vC;out vec3 vW;flat out int vF;
@@ -342,8 +353,7 @@ void main(){
 // --- Übersetzer: wie makeGL, aber jede Ecke mit Weltposition und Art; flush zeichnet Schattenkarte, Höhenkarte und beleuchtete Szene ---
 const PCP_MS=new Float32Array(16),PCP_MT=new Float32Array(16),PCP_AR=new Float32Array(4);
 function makeGLP(gl,cv){
-  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
-  const prog=(vs,fs)=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  const prog=(vs,fs)=>{const p=gl.createProgram();gl.attachShader(p,compileShader(gl,gl.VERTEX_SHADER,vs));gl.attachShader(p,compileShader(gl,gl.FRAGMENT_SHADER,fs));
     gl.bindAttribLocation(p,0,'p');gl.bindAttribLocation(p,1,'c');gl.bindAttribLocation(p,2,'w');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw gl.getProgramInfoLog(p);
     const u={},nu=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<nu;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)}return{p,u}};
   const mp=prog(PCP_VS,PCP_FS),sp=prog(PCP_DVS,PCP_SFS),hp=prog(PCP_DVS,PCP_HFS),B=PCP_B;
@@ -386,9 +396,7 @@ function makeGLP(gl,cv){
   // --- Pfade wie in makeGL, dazu Weltposition (PW: x,y,z, px je m) je Punkt; SL: Teilpfad hat überall eine Weltposition ---
   let V=new Float32Array(10*60000),n=0;const CC=new Map();
   function col(s){if(typeof s!=='string')return[0,0,0,1,0];let c=CC.get(s);if(c)return c;
-    if(s[0]==='#'){let h=s.slice(1);if(h.length===3)h=h.split('').map(x=>x+x).join('');const v=parseInt(h,16);c=[(v>>16)/255,(v>>8&255)/255,(v&255)/255,1,0]}
-    else{const m=s.match(/[\d.]+/g).map(Number);c=[m[0]/255,m[1]/255,m[2]/255,m.length>3?m[3]:1,0]}
-    c[4]=PCP_EMIT.has(s)?1:0;if(CC.size>4000)CC.clear();CC.set(s,c);return c}
+    c=parseColor(s);c[4]=PCP_EMIT.has(s)?1:0;if(CC.size>4000)CC.clear();CC.set(s,c);return c}
   function grow(){const N=new Float32Array(V.length*2);N.set(V);V=N}
   function vtx(x,y,c,a,wx,wy,wz,f){if(n*10+10>V.length)grow();const i=n*10;V[i]=x;V[i+1]=y;V[i+2]=c[0];V[i+3]=c[1];V[i+4]=c[2];V[i+5]=c[3]*a;V[i+6]=wx;V[i+7]=wy;V[i+8]=wz;V[i+9]=f;n++}
   let PX=new Float32Array(8192),PW=new Float32Array(16384),pn=0,SS=new Int32Array(1024),SL=new Uint8Array(1024),SK=new Uint8Array(1024),sn=0;
@@ -400,11 +408,10 @@ function makeGLP(gl,cv){
   // Nur zum Durchsehen ausgeblendete Flächen (fade) werfen weiter Schatten (5/6 wie 1/2), sonst springt die Helligkeit großer Flächen
   const kind=(ok,c,thin)=>{const b=o.pcc;if(!ok||!b)return 0;if(c[4])return 4;const k=thin&&b===1?2:b;return k<3&&o.fade<1&&c[3]*o.globalAlpha<=.45&&c[3]*o.globalAlpha/o.fade>.45?k+4:k};
   // Kreis: Weltpunkte als Scheibe zur Kamera (Radius px / Maßstab)
-  const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
-  function circ(x,y,rx,ry,c,a,wx,wy,wz,k,f){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N),qx=f?rx/k:0,qy=f?ry/k:0;
+  function circ(x,y,rx,ry,c,a,wx,wy,wz,k,f){const N=circleSteps(rx,ry),t=circleTable(N),qx=f?rx/k:0,qy=f?ry/k:0;
     for(let i=0;i<2*N;i+=2){vtx(x,y,c,a,wx,wy,wz,f);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a,wx+t[i]*qx,wy-t[i+1]*qy,wz,f);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a,wx+t[i+2]*qx,wy-t[i+3]*qy,wz,f)}}
-  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,pcc:1,fade:1,
-    setTransform(){},save(){},restore(){},clip(){},drawImage(){},
+  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,pcc:1,fade:1,
+    setTransform(){},
     beginPath(){pn=0;sn=0;this._c=0},
     moveTo(x,y,a,b,c,d){if(sn>=SS.length){let t=new Int32Array(SS.length*2);t.set(SS);SS=t;t=new Uint8Array(SK.length*2);t.set(SK);SK=t;t=new Uint8Array(SL.length*2);t.set(SL);SL=t}
       SS[sn]=pn;SK[sn]=0;SL[sn]=1;sn++;pt(x,y,a,b,c,d)},
@@ -429,11 +436,9 @@ function makeGLP(gl,cv){
       const c=col(f);vtx(x,y,c,a,0,0,0,0);vtx(x+w,y,c,a,0,0,0,0);vtx(x+w,y+h,c,a,0,0,0,0);vtx(x,y,c,a,0,0,0,0);vtx(x+w,y+h,c,a,0,0,0,0);vtx(x,y+h,c,a,0,0,0,0)},
     arc(x,y,r){this._c=1;this._cx=x;this._cy=y;this._rx=r;this._ry=r},
     ellipse(x,y,rx,ry){this._c=1;this._cx=x;this._cy=y;this._rx=rx;this._ry=ry},
-    createLinearGradient(x0,y0,x1,y1){const st=[];return{lin:1,addColorStop(o,c){st.push([o,col(c)])},at(y){const t=Math.max(0,Math.min(1,(y-y0)/((y1-y0)||1)));
-      let a=st[0],b=st[st.length-1];for(let i=0;i+1<st.length;i++)if(t>=st[i][0]&&t<=st[i+1][0]){a=st[i];b=st[i+1]}const k=(t-a[0])/((b[0]-a[0])||1);return a[1].map((v,j)=>v+(b[1][j]-v)*k)}}},
-    createRadialGradient(){return{addColorStop(){}}},
+    createLinearGradient(x0,y0,x1,y1){return linearGradient(y0,y1,col)},
     flush(){if(lastPL!==PL)quality();pcpFrame(smN);
-      gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,V.subarray(0,n*10),gl.STREAM_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,V,gl.STREAM_DRAW,0,n*10);
       gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);
       // 1) Schattenkarte aus Sonnensicht (Tiefe; Neigungs-Bias gegen Streifen)
       gl.bindFramebuffer(gl.FRAMEBUFFER,smF);gl.viewport(0,0,smN,smN);gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -452,7 +457,9 @@ function pcpFrame(sm){const d=st?st.dist:0,B=PCP_B,tx=2*B.hx/sm,ty=2*B.hy/sm,
     ox=Math.round((B.cx+d*B.ex[2])/tx)*tx-d*B.ex[2],oy=Math.round((B.cy+d*B.ey[2])/ty)*ty-d*B.ey[2];
   PCP_MS[12]=-ox/B.hx;PCP_MS[13]=-oy/B.hy;
   const AL=PCP_AO_Z[1]-PCP_AO_Z[0],tz=AL/PCP_AO_H,z0=Math.round((PCP_AO_Z[0]+d)/tz)*tz-d;PCP_MT[13]=-2*z0/AL-1;PCP_AR[1]=z0}
-// ===== Setup: Canvas, GPU/CPU-Auswahl =====
+
+// ## 3 ═════ Start der Grafik: Leinwand, GPU/CPU-Wahl, Bildgröße ═════
+// --- Setup: Canvas, GPU/CPU-Auswahl ---
 let cv=document.getElementById('c'),ctx,GLM=false;
 {let want=true,pc=false;try{want=localStorage.getItem('gr-2d')!=='1';pc=localStorage.getItem('gr-pcp')==='1'}catch(e){}
  // Grafik-PC Plus braucht WebGL2; klappt es nicht, frische Leinwand und weiter wie bisher
@@ -461,46 +468,50 @@ let cv=document.getElementById('c'),ctx,GLM=false;
  if(want&&!GLM)try{const g=cv.getContext('webgl',{alpha:false,antialias:true,premultipliedAlpha:false});if(g){ctx=makeGL(g,cv);GLM=true}}catch(e){GLM=false}
  if(!GLM)ctx=cv.getContext('2d')}
 const $=id=>document.getElementById(id);
-let HQ=false,DX=1;try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
+let HQ=false,DX=1;
+try{HQ=localStorage.getItem('gr-hq')==='1'}catch(e){} // Grafik+ an/aus; DX = Detail-Faktor (pro Bild gesetzt)
 if(PCP)HQ=true; // Grafik-PC Plus baut auf Grafik+ (S0) auf
 const TOUCH=matchMedia('(pointer:coarse)').matches; // nur für die Start-Auflösung (Handy etwas niedriger), alle Grafikstufen gibt es überall
 let QS=GLM?(TOUCH?1.75:2):(TOUCH?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
-const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
-const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
-const PHONE_CH=4.2,PHONE_HORIZON=.4; // Handy hochkant: Kamerahöhe (m) und Lage des Horizonts (Anteil der Bildhöhe)
-const D=4.6,FAR_N=80,FAR_HQ=125;let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
 function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;
   if(TOUCH&&H>W){hy=H*PHONE_HORIZON;gy=Math.min(H*.8,hy+PHONE_CH*U)} // Handy hochkant: tiefe Third-Person-Kamera
   else{hy=H*0.26;gy=H*0.93;hy-=CAM_LIFT*U}
   CH=(gy-hy)/U}
 // Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
-let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
+let needResize=false;
+const ro=new ResizeObserver(()=>{needResize=true});
+ro.observe(cv);
+resize();
 
+// ## 4 ═════ Projektion und Grundformen (3D -> Bildschirm) ═════
+// Weltposition zu einem Bildpunkt: P_PC legt sie an seinem Ergebnis ab (r[2..4], r[5] = px je m) und trägt den Ring-Index in PCH ein
+const PCH=new Int32Array(1<<17).fill(-1),pkey=(x,y)=>(Math.imul((x*1024)|0,73856093)^Math.imul((y*1024)|0,19349663))>>>15;
+function P_PC(x,y,z){if(z<CL)z=CL;const s=D/(z+D),zz=z>0?z:0,i=pri,r=PR[i],k=U*s;pri=(i+1)&8191;
+  r[0]=cx+(x-camX+CV*zz*zz)*k;r[1]=hy+(gy-hy)*s-(y-camY)*k;r[2]=x;r[3]=y;r[4]=z;r[5]=k;PCH[pkey(r[0],r[1])]=i;return r}
+// Schnellwege für die häufigsten Zeichenhelfer (quad, poly, bflush): Weltposition direkt mitgeben statt über den Bildpunkt suchen
+const pcMt=a=>ctx.moveTo(a[0],a[1],a[2],a[3],a[4],a[5]),pcLt=a=>ctx.lineTo(a[0],a[1],a[2],a[3],a[4],a[5]);
+function quad_PC(a,b,c,d,col){ctx.fillStyle=col;ctx.beginPath();pcMt(a);pcLt(b);pcLt(c);pcLt(d);ctx.closePath();ctx.fill()}
+function poly_PC(a){pcMt(a[0]);for(let i=1;i<a.length;i++)pcLt(a[i]);ctx.closePath()}
+function bflush_PC(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){pcMt(L[i]);pcLt(L[i+1]);pcLt(L[i+2]);pcLt(L[i+3]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
+function pcpFind(x,y){let i=PCH[pkey(x,y)],e;if(i>=0){e=PR[i];if(e[0]===x&&e[1]===y)return e}
+  for(let k=0,j=pri;k<8192;k++){j=(j-1)&8191;e=PR[j];if(e[0]===x&&e[1]===y)return e} // selten: Eintrag in PCH überschrieben
+  return null}
 let camY=0,camX=0; // Kamera folgt dem Spieler seitlich (camX) und in der Höhe (camY)
-const CAM_X_FOLLOW=.85,CAM_X_MAX=1.3,CAM_X_RATE=10,CAM_Y_RATE=9; // Anteil der Spielerposition, Folge-Tempo (höher = enger, aber immer noch weich)
-// ===== Kamera & Projektion (3D -> Bildschirm) =====
+// --- Kamera & Projektion (3D -> Bildschirm) ---
 let CV=0;
 // Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
 // Folge: ein Ergebnis von P nur kurz benutzen, nie über Bilder hinweg speichern (nach 8192 weiteren Aufrufen wird es überschrieben).
-const PR=[];for(let i=0;i<8192;i++)PR.push(PCP?[0,0,0,0,0,0]:[0,0]);let pri=0;
+const PR=[];
+for(let i=0;i<8192;i++)PR.push(PCP?[0,0,0,0,0,0]:[0,0]);
+let pri=0;
 function P(x,y,z){if(z<CL)z=CL; // Near-Plane: hinter der Kamera würde die Projektion umklappen und riesige Flächen aufspannen
   const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x-camX+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
 if(PCP)P=P_PC; // Grafik-PC Plus: merkt sich zusätzlich die Weltposition
 const ZS=[-4.3,-2,-1,0,2,4,7,10,14,19,25,32,40,50,62,80,105,140,185];
-const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
 function hsh(n){const v=Math.sin(n*127.1)*43758.5453;return v-Math.floor(v)}
-// Dächermeer hinter den Straßenhäusern: nur sichtbar, wenn die Kamera oben ist
-const RSC=['#8a6f5e','#7b7f86','#9a8a76','#6e747b','#a07a62','#878078'];
-function roofSea(){if(camY<.4)return;const step=7,dd=st?st.dist:0,base=Math.floor(dd/step),off=dd%step,n=Math.ceil(190/step);
-  for(let k=n;k>=-1;k--){const z0=k*step-off-2,z=Math.max(z0,CL),dz=z0+step-.6-z;if(dz<=.05)continue;FOGK=Math.min(.75,Math.max(0,(z-30)/90));
-    for(const s of[-1,1])for(let c=3;c>=0;c--){const r=hsh((base+k)*13+c*5+(s>0?2:0)),w=3+r*2,h=3+hsh((base+k)*29+c*7+(s>0?1:0))*7;
-      const bx=s*(6.6+c*4.2+w/2);box(bx,0,z,w,h,dz,RSC[(r*97|0)%RSC.length]);if(r<.5&&z0+1+r*3>CL)box(bx+(r-.25)*2,h,z0+1+r*3,.5,.6,.5,'#6d6f72')}}FOGK=0}
-function farCity(){const step=9,dd=st?st.dist:0,base=Math.floor(dd/step),off=dd%step,n=Math.ceil((185-FAR)/step);
-  for(let k=n;k>=-1;k--){const z=FAR+k*step-off;for(const s of[-1,1]){const r=hsh((base+k)*2+(s>0?1:0)),w=2.4+r*1.6,h=4+hsh((base+k)*7+(s>0?3:0))*10;FOGK=Math.min(.8,Math.max(0,(z-40)/70));box(s*(2.62+w/2),0,z,w,h,step+.05,FARC[(r*60|0)%FARC.length])}}FOGK=0}
-function strip(xa,xb,y,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xa,y,a),P(xb,y,a),P(xb,y,b),P(xa,y,b),col)}}
-function sstrip(xs,y0,y1,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xs,y0,a),P(xs,y1,a),P(xs,y1,b),P(xs,y0,b),col)}}
-// ===== Grund-Zeichenfunktionen (Flächen, Blöcke, Dunst) =====
-let FOGK=0;const FC=new Map();
+// --- Grund-Zeichenfunktionen (Flächen, Blöcke, Dunst) ---
+let FOGK=0;
+const FC=new Map();
 function fogc(col){const k=Math.round(FOGK*20)/20;if(!k)return col;const key=col+k;let v=FC.get(key);if(v)return v;
   let r,g,b;if(col[0]==='#'){const n=parseInt(col.slice(1),16);r=n>>16;g=n>>8&255;b=n&255}else{[r,g,b]=col.match(/\d+/g).map(Number)}
   v=`rgb(${Math.round(r+(196-r)*k)},${Math.round(g+(207-g)*k)},${Math.round(b+(217-b)*k)})`;FC.set(key,v);return v}
@@ -520,11 +531,23 @@ function box(x,y,z,w,h,d,col){
   if(f0[0]<p0[0]-.3)qs(P(x0,y,z),P(x0,y1,z),P(x0,y1,z1),P(x0,y,z1),PCP?col:shade(col,HQ?SUN_SIDE[1]:-.36),e);
   if(z>CL+1e-6)qs(p0,p1,P(x1,y1,z),P(x0,y1,z),col,e); // Schnittfläche an der vorderen Kante (z=CL) nicht zeichnen, sonst entsteht eine riesige Wand
 }
+// --- Grafik+ ---
+function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
+if(PCP)poly=poly_PC;
+function wq(xs,y,z,h,d,col){quad(P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d),col)}
+function fq(x,y,z,w,h,col){if(z<CL)return;quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
+let BT=null;
+function bq(col,a,b,c,d){(BT[col]||(BT[col]=[])).push(a,b,c,d)}
+function bflush(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){ctx.moveTo(L[i][0],L[i][1]);ctx.lineTo(L[i+1][0],L[i+1][1]);ctx.lineTo(L[i+2][0],L[i+2][1]);ctx.lineTo(L[i+3][0],L[i+3][1]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
+if(PCP)bflush=bflush_PC;
+function bwq(xs,y,z,h,d,col){bq(col,P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d))}
+function bfq(x,y,z,w,h,col){bq(col,P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z))}
+function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(Math.max(z,CL)+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
 
+// ## 5 ═════ Spielzustand und Streckenbau ═════
 let st,running=false,best=0;
 try{best=+localStorage.getItem('gr-best')||0}catch(e){}
-
-// ===== Spielzustand =====
+// --- Spielzustand ---
 function reset(){
   st={dist:0,speed:START_SPEED,coins:0,obs:[],coinsL:[],bld:[],deco:[],sp:[],pg:[],blk:[],side:[26,40],nextRow:30,busy:[0,0,0],
       p:{lane:0,x:0,y:0,vy:0,roll:0,stun:0,hit:null},t:0,pf:[],flash:0,shake:0,pen:0,late:null,shown:''};
@@ -568,7 +591,7 @@ function anchorBld(s,z,d,kind){kind=kind||BKIND;const w=2.4+Math.random()*1.5,ze
 function addBld(s){const i=s<0?0:1,z=st.bEnd[i],w=2+Math.random()*2.2,d=3+Math.random()*3;
   st.bld.push({x:s*(2.6+w/2),z,w,h:4+Math.random()*8,d,c:BC[Math.random()*BC.length|0],s:Math.random()*100|0});st.bEnd[i]=z+d}
 const TC=['#9b2335','#1f4e79','#b8741a','#2f5d50'];
-// ===== Streckenbau: Abschnitte, Seitenspuren, Häuser =====
+// --- Streckenbau: Abschnitte, Seitenspuren, Häuser ---
 // Alle drei Spawner (spawnRow = Zufallsreihen, PAT = Abschnitte, spawnSide = Gehwege) bauen nur noch über die Bausteine hier.
 // --- Grundbausteine ---
 const O=o=>{st.obs.push(o);return o},C=(x,y,z)=>st.coinsL.push({x,y,z}),LI=l=>l+1,pick=a=>a[Math.random()*a.length|0];
@@ -746,92 +769,6 @@ function spawnRow(z){
     else coins(l,z-1.8,z+1.85,1.3);
   });
 }
-
-// ===== Entwicklermodus (Laufknopf, God-Mode, Blockieren, FPS-Anzeige, Grafik-Umschalter) =====
-// Im normalen Spiel ist st.dev falsch; dann greift hier nichts außer den Kurzabfragen in Steuerung/Spiellogik.
-let hold=false; // Laufen nur solange Leertaste oder der Laufknopf gedrückt ist
-addEventListener('keyup',e=>{if(e.key===' ')hold=false});
-addEventListener('blur',()=>{hold=false});
-{const rb=document.getElementById('run');let rid=null;
-  const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
-  const off=e=>{if(rid!==null&&e.pointerId!==rid)return;rid=null;hold=false;rb.classList.remove('on')};
-  rb.addEventListener('pointerdown',on);rb.addEventListener('pointerup',off);rb.addEventListener('pointercancel',off);rb.addEventListener('lostpointercapture',off);
-  rb.addEventListener('contextmenu',e=>e.preventDefault())}
-// Tastatur: Leertaste = laufen (und springen), Escape = zurück ins Menü. true = Taste erledigt
-function devKey(e){if(e.key===' ')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
-// Dev-Knöpfe und -Anzeige ein-/ausblenden
-function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=$('sec').hidden=!show;secUI()}
-function secUI(){$('sec').innerHTML='Sektion:<br>'+['Zufall','Gasse','Labyrinth'][FORCE]}
-function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
-$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0');if(GLM)localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()};$('god').onclick=()=>{st.god=!st.god;godUI()};$('sec').onclick=()=>{FORCE=(FORCE+1)%3;secUI()};$('dev').onclick=()=>begin(true);$('menu').onclick=toMenu;
-// Vorwärtsbewegung: weich zwischen Stehen (0) und Laufen (1)
-const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
-// Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
-// Welt um m zurückschieben (Figur bleibt vor dem Hindernis stehen)
-function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco,st.pg])for(const o of a)o.z+=m;st.dist-=m;st.busy=st.busy.map(b=>b+m);st.nextRow+=m;st.bEnd=st.bEnd.map(v=>v+m);st.side=st.side.map(v=>v+m);for(const b of st.blk){b.a+=m;b.b+=m}st.go=0}
-function devCollide(o,p,switching,blocked,mv){if(st.god)return blocked;
-  if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
-// FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
-// Anzeige: FPS · Rechenzeit Schnitt/Spitze (letzte 0,5 s) · Qualitätsstufe (P0-P3 = Grafik-PC Plus) · GPU/CPU (+ = Grafik+, PC+ = Grafik-PC Plus)
-function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · ${PCP?'P'+PL:'S'+QL} · ${GLM?'GPU':'CPU'}${PCP?' PC+':HQ?'+':''}`;wmx=0}
-
-// ===== Steuerung =====
-function input(a){
-  if(!running)return;const p=st.p;
-  if(a==='l'&&p.lane>-LANE_MAX){p.lane--;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
-  if(a==='r'&&p.lane<LANE_MAX){p.lane++;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
-  if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=JUMP_V;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=JUMP_BUFFER}
-  if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=DIVE_V;p.roll=ROLL_TIME}
-}
-addEventListener('keydown',e=>{
-  if(devKey(e))return;
-  if((e.key==='Escape'||e.key==='p'||e.key==='P')&&running&&!st.dev){setPause(!paused);return}
-  const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',ArrowDown:'d',s:'d'}[e.key.length===1?e.key.toLowerCase():e.key]; // Großbuchstaben (Feststell- oder Shift-Taste) zählen auch
-  if(m){e.preventDefault();input(m)} // Leertaste springt nie (nur Start/Weiter und im Entwicklermodus Laufen)
-  if(e.key===' ')e.preventDefault();
-  if(!running&&(e.key==='Enter'||e.key===' ')){
-    if(!$('over').hidden){if(performance.now()-deadAt>300)toStart()}
-    else begin();
-  }
-});
-const tp=new Map();
-for(const ev of['touchmove','gesturestart','gesturechange'])document.addEventListener(ev,e=>{if(!e.target.closest?.('.card'))e.preventDefault()},{passive:false});
-document.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
-// Wischen: löst schon während der Bewegung aus, sobald SWIPE_MIN erreicht ist.
-// Pro Berührung nur eine Richtung; t[2]=1 heißt "verbraucht" bis zum Abheben.
-function swipeCheck(e){const t=tp.get(e.pointerId);if(!t||t[2])return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
-  if(Math.max(Math.abs(dx),Math.abs(dy))<SWIPE_MIN)return;
-  t[2]=1;if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')}
-cv.addEventListener('pointerdown',e=>{tp.set(e.pointerId,[e.clientX,e.clientY,0])});
-cv.addEventListener('pointermove',swipeCheck);
-cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
-cv.addEventListener('pointerup',e=>{swipeCheck(e);tp.delete(e.pointerId)});
-
-function begin(dev){if(warm)return;if(dev||!st?.fresh)reset();st.fresh=false;st.dev=!!dev;fastUntil=performance.now()+FAST_CHECK_TIME;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.();draw();if(GLM)ctx.flush()} // einmal vorab zeichnen: die teuren ersten Bilder (neue Farben, neue Objekte) passieren, bevor man losläuft
-function toMenu(){prepareRun();running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;devUI(false);hold=false;$('start').hidden=false;showBest()}
-let paused=false;
-function setPause(v){paused=v;$('paused').hidden=!v;if(!v)lt=performance.now()}
-function showBest(){$('bestStart').textContent=best?`Dein Rekord: ${best}`:''}
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&running&&st&&!st.dev)setPause(true)});
-let deadAt=0;
-const score=()=>Math.max(0,Math.floor(st.dist)+st.coins*COIN_POINTS-(st.pen||0));
-function toStart(){prepareRun();$('over').hidden=true;$('start').hidden=false;$('go').focus?.()}
-// Grafik+ umschalten (wird gespeichert)
-function hqUI(){$('hq').textContent='Grafik+: '+(HQ?'an':'aus')}
-$('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e){}hqUI();
-  if(PCP&&!HQ){try{localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()}};hqUI(); // Grafik+ aus schaltet auch PC Plus aus
-// Grafik-PC Plus umschalten (wird gespeichert). Braucht einen anderen Grafik-Kontext (WebGL2), darum lädt die Seite neu
-function pcpUI(){let want=false;try{want=localStorage.getItem('gr-pcp')==='1'}catch(e){}$('pcp').textContent='Grafik-PC Plus: '+(PCP?'an':want?'nicht verfügbar':'aus')}
-$('pcp').onclick=()=>{try{if(localStorage.getItem('gr-pcp')==='1')localStorage.setItem('gr-pcp','0');else{localStorage.setItem('gr-pcp','1');localStorage.setItem('gr-hq','1');localStorage.setItem('gr-2d','0')}}catch(e){}location.reload()};pcpUI();
-$('go').onclick=()=>begin(false);$('pause').onclick=()=>setPause(true);$('resume').onclick=()=>setPause(false);$('quit').onclick=toMenu;$('again').onclick=()=>{toStart();showBest()};
-
-function crash(){
-  if(st.dev)return;$('pause').hidden=true;
-  running=false;deadAt=performance.now();const sc=score();
-  if(sc>best){best=sc;try{localStorage.setItem('gr-best',best)}catch(e){}}
-  $('final').textContent=sc;$('best').textContent=`${st.coins} Münzen · Rekord: ${best}`;$('over').hidden=false;
-}
-
 // Strecke bis zur Sichtweite auffüllen (Hindernis-Abschnitte, Häuser, Gehwege, Deko)
 function fillTrack(){
   while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(ROW_GAP_MIN,ROW_GAP_MAX-st.dist*ROW_GAP_SHRINK)}
@@ -841,7 +778,15 @@ function fillTrack(){
 }
 // Nächsten Lauf schon im Startmenü aufbauen; er wird dahinter gezeichnet und bei „Los geht's“ übernommen
 function prepareRun(){FAR=HQ?FAR_HQ:FAR_N;reset();fillTrack();st.fresh=true;camX=camY=0}
-// ===== Spiellogik pro Bild (Bewegung, Physik, Kollision) =====
+
+// ## 6 ═════ Spiellogik: Bewegung, Kollision, Effekte ═════
+function crash(){
+  if(st.dev)return;$('pause').hidden=true;
+  running=false;deadAt=performance.now();const sc=score();
+  if(sc>best){best=sc;try{localStorage.setItem('gr-best',best)}catch(e){}}
+  $('final').textContent=sc;$('best').textContent=`${st.coins} Münzen · Rekord: ${best}`;$('over').hidden=false;
+}
+// --- Spiellogik pro Bild (Bewegung, Physik, Kollision) ---
 function update(dt){
   const p=st.p;st.go=st.dev?devGo(dt):1;
   if(!st.dev)st.speed=Math.min(MAX_SPEED,START_SPEED+st.dist*SPEED_GAIN);
@@ -905,7 +850,6 @@ function update(dt){
   for(const c of st.coinsL)if(Math.abs(c.x-p.x)<.5&&c.z<.5&&c.z>-.4&&Math.abs(c.y-(p.y+.4))<.8){c.got=1;st.coins+=c.big?BIG_COIN_VALUE:1;if(c.big)st.flash=.15}
   const sh=score()+'|'+st.coins;if(sh!==st.shown){st.shown=sh;$('score').textContent=score();$('coins').textContent='● '+st.coins} // DOM nur bei Änderung
 }
-
 // Knapper Treffer (k = 'side' seitlich gestreift, 'head' Kopf beim Rutschen): Taumeln statt Tod. Im Taumeln = tot. true = Spiel vorbei
 function graze(o,k='side'){const p=st.p;o.g=st.t;if(st.dev)return false;if(p.stun>0){crash();return true}
   if(k==='side'&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));
@@ -921,7 +865,7 @@ function groundAt(x,yr){
   }
   return g;
 }
-// ===== Hindernis-Tabelle: Hitbox (hit) und Zerlegung langer Objekte (chunk) =====
+// --- Hindernis-Tabelle: Hitbox (hit) und Zerlegung langer Objekte (chunk) ---
 // hit(o,p,ph): true = Spieler steckt im Hindernis (Absturz/Streifer). ph = aktuelle Spielerhöhe.
 const onRamp=o=>o.r&&rampAt(st.p.x)>.3;
 const OT={
@@ -940,15 +884,38 @@ const OT={
   ibar:  {hit:(o,p,ph)=>p.y+ph>2.95&&p.y<3.35,duck:1},                 // Trennwand-Balken: drunter rutschen
   top:   {hit:(o,p)=>p.y<o.top-.15&&!onRamp(o)}                 // alles mit Oberseite: Kiste, Lore, Schranke
 };
-// ===== Boden, Rampen, Kollisionshilfen =====
+// --- Boden, Rampen, Kollisionshilfen ---
 function rampAt(x){
   let g=0;
   for(const o of st.obs)if(o.t==='ramp'&&Math.abs(o.x-x)<=.3&&o.z<=0&&o.z+o.d>=0)g=Math.max(g,o.h*(-o.z)/o.d);
   return g;
 }
-const CL=-3.8; // vordere Schnittkante in m (Kamera steht bei -4,6): so weit vorn, dass Objekte nicht mehr sichtbar abgeschnitten werden
+// Tauben: sitzen in kleinen Gruppen am Gehweg oder zwischen den Gleisen und fliegen auf, wenn man näher kommt
+function flock(z){const sd=Math.random()<.6,s=Math.random()<.5?-1:1,x=sd?s*SIDE_X:pick([-1.5,-.5,.5,1.5]),y=sd?PLAT:0;
+  if(sd&&blocked(s,z))return;if(st.obs.some(o=>Math.abs(o.x-x)<.65&&z>o.z-1.5&&z<o.z+o.d+1.5))return;
+  const n=3+(Math.random()*3|0);for(let i=0;i<n;i++)st.pg.push({x:x+(Math.random()-.5)*(sd?.45:.2),y,z:z+Math.random()*1.4,tr:5+Math.random()*5,f:0,ph:Math.random()*6,sd:Math.random()*99,vx:0,vy:0,vz:0})}
+function pigeons(dt){const a=st.pg;let n=0;
+  for(const q of a){if(!q.f){if(q.z<q.tr){q.f=1;const s=Math.sign(q.x-st.p.x)||(Math.random()<.5?-1:1);q.vx=s*(1+Math.random()*1.6);q.vy=2.2+Math.random()*1.6;q.vz=2+Math.random()*3}}
+    else{q.x+=q.vx*dt;q.y+=q.vy*dt;q.z+=q.vz*dt;q.vy+=dt*.8;q.ph+=dt*28}
+    if(q.z>-3&&q.y<10)a[n++]=q}a.length=n}
+// Staub beim Landen
+function dust(p){for(let i=0;i<DUST_N;i++){const a=i/DUST_N*6.283;st.pf.push({x:p.x+Math.cos(a)*.2,y:p.y+.03,z:.12+Math.sin(a)*.15,vx:Math.cos(a)*1.3,vy:.4+Math.random()*.5,r:.07+Math.random()*.05,life:.45+Math.random()*.2,m:0,c:'#c2b9ab'})}}
+// Funken an den Schienen beim Gleiswechsel am Boden
+function railSparks(p){for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()-.5)*.3,y:p.y+.03,z:.1,vx:(Math.random()-.5)*2,vy:.8+Math.random()*1.8,vz:-(1.5+Math.random()*4),life:.15+Math.random()*.2})}
 
-// ===== Szene zeichnen (Reihenfolge: hinten nach vorne) =====
+// ## 7 ═════ Szene zeichnen: Reihenfolge, Umgebung, Häuser, Hindernisse ═════
+const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
+// Dächermeer hinter den Straßenhäusern: nur sichtbar, wenn die Kamera oben ist
+const RSC=['#8a6f5e','#7b7f86','#9a8a76','#6e747b','#a07a62','#878078'];
+function roofSea(){if(camY<.4)return;const step=7,dd=st?st.dist:0,base=Math.floor(dd/step),off=dd%step,n=Math.ceil(190/step);
+  for(let k=n;k>=-1;k--){const z0=k*step-off-2,z=Math.max(z0,CL),dz=z0+step-.6-z;if(dz<=.05)continue;FOGK=Math.min(.75,Math.max(0,(z-30)/90));
+    for(const s of[-1,1])for(let c=3;c>=0;c--){const r=hsh((base+k)*13+c*5+(s>0?2:0)),w=3+r*2,h=3+hsh((base+k)*29+c*7+(s>0?1:0))*7;
+      const bx=s*(6.6+c*4.2+w/2);box(bx,0,z,w,h,dz,RSC[(r*97|0)%RSC.length]);if(r<.5&&z0+1+r*3>CL)box(bx+(r-.25)*2,h,z0+1+r*3,.5,.6,.5,'#6d6f72')}}FOGK=0}
+function farCity(){const step=9,dd=st?st.dist:0,base=Math.floor(dd/step),off=dd%step,n=Math.ceil((185-FAR)/step);
+  for(let k=n;k>=-1;k--){const z=FAR+k*step-off;for(const s of[-1,1]){const r=hsh((base+k)*2+(s>0?1:0)),w=2.4+r*1.6,h=4+hsh((base+k)*7+(s>0?3:0))*10;FOGK=Math.min(.8,Math.max(0,(z-40)/70));box(s*(2.62+w/2),0,z,w,h,step+.05,FARC[(r*60|0)%FARC.length])}}FOGK=0}
+function strip(xa,xb,y,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xa,y,a),P(xb,y,a),P(xb,y,b),P(xa,y,b),col)}}
+function sstrip(xs,y0,y1,col){for(let i=0;i<ZS.length-1;i++){const a=ZS[i],b=ZS[i+1]+.05;quad(P(xs,y0,a),P(xs,y1,a),P(xs,y1,b),P(xs,y0,b),col)}}
+// --- Szene zeichnen (Reihenfolge: hinten nach vorne) ---
 function draw(){const k=st&&st.shake>0?st.shake/SHAKE_TIME*SHAKE_AMP*U:0;
   if(!k)return drawScene();const ox=(Math.random()*2-1)*k,oy=(Math.random()*2-1)*k;cx+=ox;hy+=oy;gy+=oy;drawScene();cx-=ox;hy-=oy;gy-=oy}
 const SKY_C=['#5b84ad','#d4dde4','#a6b4c1','#7a7873']; // Himmel oben/unten, Silhouetten, Boden
@@ -1005,11 +972,12 @@ function drawScene(){
   PCC(0);if(HQ&&!LOD&&running&&!paused)speedLines();PCC(1);
   if(st.flash>0){ctx.fillStyle=`rgba(255,255,255,${st.flash*1.6})`;ctx.fillRect(0,0,W,H)}
 }
-// ===== Zeichenliste =====
+// --- Zeichenliste ---
 // Optimierung: Einträge kommen aus einem Pool und werden jedes Bild wiederverwendet. Vorher entstanden pro Bild
 // hunderte neue Objekte und Funktionen (je Haus, Münze, Partikel) -> Müll für die Speicherbereinigung -> Ruckel-Spitzen.
 // k = Art (siehe drawItem), o = Objekt, a/b/u/v = Zusatzwerte je Art
-const ITP=[],ITS=[];let itn=0;
+const ITP=[],ITS=[];
+let itn=0;
 // Malreihenfolge (ohne Tiefentest, hinten nach vorn): Grundordnung ist die vordere Kante z. Für Objekte, die sich in der Länge überlappen,
 // entscheidet die Lage ihrer Quader zur Kamera: seitlich getrennt -> das der Kamera fernere zuerst; übereinander -> das auf der
 // Kamera-Seite liegende zuletzt. Die Regeln sind widerspruchsfrei (anders als der frühere Sortier-Vergleich, dessen Ergebnis
@@ -1082,9 +1050,6 @@ function drawItem(r){const o=r.o;switch(r.k){
   case 11:drawPigeon(o);break;
   case 12:drawWire(r.a,r.b);break;
   case 13:drawSpan(r.a,r.b);break}}
-// ===== Grafik+ =====
-function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.lineTo(a[i][0],a[i][1]);ctx.closePath()}
-if(PCP)poly=poly_PC;
 // Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
 function gravel(off){const b0=Math.round((st.dist-off)/1.3);ctx.globalAlpha=1;ctx.fillStyle='#71675b';ctx.beginPath();
   for(let i=-2;i<GRAVEL_TIES;i++){const z=i*1.3-off-.35;for(let l=-1;l<=1;l++)for(let j=0;j<3;j++){const r=hsh((b0+i)*31+l*7+j*3),x=l+(r-.5)*.72,zz=z+(hsh((b0+i)*17+j+l*5)-.5)*.6,w=.04+r*.04;
@@ -1129,14 +1094,6 @@ function litter(){const step=2,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*step,
     const s=hsh(id*7.3+j)<.5?-1:1,side=hsh(id*3.9+j*5)<.6,x=s*(side?1.97+hsh(id*5.1+j)*.55:1.45+hsh(id*2.3+j)*.24),y=side?.254:.004,z=z0+hsh(id*9.1+j*7)*step,w=.07+h*.1;
     if(z<CL)continue;bq(LITC[(h*97|0)%LITC.length],P(x-w,y,z),P(x,y,z-w*.7),P(x+w,y,z),P(x,y,z+w*.7))}}
   bflush(false)}
-// Tauben: sitzen in kleinen Gruppen am Gehweg oder zwischen den Gleisen und fliegen auf, wenn man näher kommt
-function flock(z){const sd=Math.random()<.6,s=Math.random()<.5?-1:1,x=sd?s*SIDE_X:pick([-1.5,-.5,.5,1.5]),y=sd?PLAT:0;
-  if(sd&&blocked(s,z))return;if(st.obs.some(o=>Math.abs(o.x-x)<.65&&z>o.z-1.5&&z<o.z+o.d+1.5))return;
-  const n=3+(Math.random()*3|0);for(let i=0;i<n;i++)st.pg.push({x:x+(Math.random()-.5)*(sd?.45:.2),y,z:z+Math.random()*1.4,tr:5+Math.random()*5,f:0,ph:Math.random()*6,sd:Math.random()*99,vx:0,vy:0,vz:0})}
-function pigeons(dt){const a=st.pg;let n=0;
-  for(const q of a){if(!q.f){if(q.z<q.tr){q.f=1;const s=Math.sign(q.x-st.p.x)||(Math.random()<.5?-1:1);q.vx=s*(1+Math.random()*1.6);q.vy=2.2+Math.random()*1.6;q.vz=2+Math.random()*3}}
-    else{q.x+=q.vx*dt;q.y+=q.vy*dt;q.z+=q.vz*dt;q.vy+=dt*.8;q.ph+=dt*28}
-    if(q.z>-3&&q.y<10)a[n++]=q}a.length=n}
 function drawPigeon(q){const x=q.x,y=q.y,z=q.z;
   if(q.f){const a=Math.sin(q.ph)*.17;for(const s of[-1,1])quad(P(x+s*.04,y+.07,z+.02),P(x+s*.04,y+.07,z+.17),P(x+s*.26,y+.07+a,z+.13),P(x+s*.26,y+.07+a,z+.04),'#6c7079')}
   const pk=q.f?0:Math.max(0,Math.sin(st.t*5+q.sd))*.04; // Picken
@@ -1189,19 +1146,7 @@ function speedLines(){const f=((st.speed-START_SPEED)/(MAX_SPEED-START_SPEED)-SP
   const R=Math.hypot(W,H)*.6;ctx.globalAlpha=1;ctx.strokeStyle=`rgba(255,255,255,${(Math.min(1,f)*.3).toFixed(2)})`;ctx.lineWidth=Math.max(1,U*.012);ctx.lineCap='butt';ctx.beginPath();
   for(let i=0;i<14;i++){const a=hsh(i*3.1)*6.283,k=(st.t*2.2+hsh(i*7.7))%1,r0=R*(.55+k*.45),r1=r0+R*.12;
     const ux=Math.cos(a),uy=Math.sin(a)*.8;ctx.moveTo(cx+ux*r0,hy+uy*r0);ctx.lineTo(cx+ux*r1,hy+uy*r1)}ctx.stroke()}
-// Staub beim Landen
-function dust(p){for(let i=0;i<DUST_N;i++){const a=i/DUST_N*6.283;st.pf.push({x:p.x+Math.cos(a)*.2,y:p.y+.03,z:.12+Math.sin(a)*.15,vx:Math.cos(a)*1.3,vy:.4+Math.random()*.5,r:.07+Math.random()*.05,life:.45+Math.random()*.2,m:0,c:'#c2b9ab'})}}
-// Funken an den Schienen beim Gleiswechsel am Boden
-function railSparks(p){for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()-.5)*.3,y:p.y+.03,z:.1,vx:(Math.random()-.5)*2,vy:.8+Math.random()*1.8,vz:-(1.5+Math.random()*4),life:.15+Math.random()*.2})}
-function wq(xs,y,z,h,d,col){quad(P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d),col)}
-function fq(x,y,z,w,h,col){if(z<CL)return;quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
-let BT=null;
-function bq(col,a,b,c,d){(BT[col]||(BT[col]=[])).push(a,b,c,d)}
-function bflush(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){ctx.moveTo(L[i][0],L[i][1]);ctx.lineTo(L[i+1][0],L[i+1][1]);ctx.lineTo(L[i+2][0],L[i+2][1]);ctx.lineTo(L[i+3][0],L[i+3][1]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
-if(PCP)bflush=bflush_PC;
-function bwq(xs,y,z,h,d,col){bq(col,P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d))}
-function bfq(x,y,z,w,h,col){bq(col,P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z))}
-// ===== Häuser =====
+// --- Häuser ---
 function drawBld(b){
   const x0=b.x-b.w/2,x1=b.x+b.w/2,xs=b.x<0?x1:x0,z=Math.max(b.z,CL),d=b.z+b.d-z,cut=z>b.z;
   if(d<=0)return;
@@ -1250,7 +1195,7 @@ function drawBld(b){
     if(!b.iv)b.iv=ivyWall(b);
     BT={};for(const l of b.iv){const zz=b.z+l[1];if(zz<z)continue;const q=l[2],y=l[0];bq(IVC[l[3]],P(xv,y+q*.5,zz),P(xv,y+q,zz+q*.6),P(xv,y+q*.5,zz+q*1.2),P(xv,y,zz+q*.6))}bflush(b.z<14)}
 }
-// ===== Hindernisse =====
+// --- Hindernisse ---
 function drawOffice(o,mode,below){const z=Math.max(o.z,CL),e=o.z+o.d;if(e<=CL)return;const X=3.3,G='#7fa3bd';
   if(mode==='tower'){ // Außenansicht: Hochhaus ab Decke, vorne zersplittertes Glas, Etage darunter offen einsehbar
     box(0,4.4,o.z,2*X,14,o.d,'#6d8fa8');
@@ -1380,8 +1325,7 @@ function drawObs(o,part){
     for(const k of[-.28,0,.28])box(o.x+k,1.0,o.z-.01,.12,.5,.01,'#1d2a38');
   }
 }
-function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(Math.max(z,CL)+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
-// ===== Gasse & Labyrinth: Lichterketten, Wäscheleinen, Schein (nur Optik, keine Hitbox) =====
+// --- Gasse & Labyrinth: Lichterketten, Wäscheleinen, Schein (nur Optik, keine Hitbox) ---
 const BULB=['#ffd27a','#ffb35c','#fff0b8','#ff9f6b'],LAUN=['#e9e4d6','#c0392b','#2f6fa3','#e8c547','#f2f2f2','#5f9b64'];
 function drawStrung(o){
   const lights=o.k==='lights',xa=-STRUNG_X,xb=STRUNG_X,z=o.z,sag=lights?.3:.2,sc=D/(z+D);
@@ -1403,7 +1347,7 @@ function drawGlow(o){const z0=Math.max(o.z,CL),z1=o.z+o.d;if(z1<=z0)return;
   ctx.globalAlpha=.3+.12*Math.sin(st.t*4);quad(P(-.5,.008,z0),P(.5,.008,z0),P(.5,.008,z1),P(-.5,.008,z1),'#ffcf7a');
   if(!LOD){ctx.globalAlpha=.55;for(let k=1;k<4;k++){const zz=o.z+o.d*k/4;if(zz<CL)continue;quad(P(-.46,.01,zz),P(.46,.01,zz),P(.46,.01,zz+.14),P(-.46,.01,zz+.14),'#ffe9a8')}}
   ctx.globalAlpha=1}
-// ===== Deko (Bäume, Bänke, Laternen, Efeu) =====
+// --- Deko (Bäume, Bänke, Laternen, Efeu) ---
 function drawDeco(o){
   const x=o.x,z=Math.max(o.z,CL),s=o.s;
   if(o.k==='ivy'){if(o.z>(GLM?[42,26,0]:[28,16,0])[LOD]*DX)return;if(!o.lv)o.lv=ivyGround(o);
@@ -1420,11 +1364,13 @@ function drawDeco(o){
   else if(o.k==='bench'){const d=o.z+o.d-z;if(d<=0)return;box(x,.25,z+.1,.3,.25,Math.max(.05,d-.2),'#3a3f44');box(x,.5,z,.38,.06,d,'#6b4f35');box(x+s*.17,.56,z,.06,.34,d,'#6b4f35')}
   else{box(x,.25,z,.28,.48,.28,'#2f4f3f');box(x,.73,z,.3,.05,.3,'#263f33')}
 }
+
+// ## 8 ═════ Spielfigur ═════
 // Taumel-Pose: tw = Körperdrehung (seitlicher Treffer, pendelt gedämpft aus), nod = Kopf nickt nach hinten (Kopftreffer)
 function stumblePose(p){const h=p.hit,a=h?st.t-h.t:9;if(!h||a>STUMBLE_TIME||!(p.stun>0))return{tw:0,nod:0};
   if(h.k==='head')return{tw:0,nod:a<NOD_TIME?NOD_MAX*Math.sin(Math.PI*a/NOD_TIME):0};
   return{tw:h.s*TWIST_MAX*Math.min(1,a/.05)*Math.exp(-a*TWIST_DAMP)*Math.cos(a*TWIST_FREQ),nod:0}}
-// ===== Spielfigur =====
+// --- Spielfigur ---
 // Animationszustand (nur Darstellung): geglättetes Seitentempo beim Spurwechsel, daraus Schräglage/Drehung
 function animPlayer(p,dt){p.sv=(p.sv||0)+((LX(p.lane)-p.x)*LANE_LERP-(p.sv||0))*Math.min(1,dt*LEAN_LERP)}
 // Mini-Gerüst: Rahmen F = {o: Ursprung in Weltkoordinaten, m: Drehmatrix 3x3}. Lokal: x quer, y hoch, z nach vorn.
@@ -1497,13 +1443,103 @@ function drawPlayer(){
   if(p.stun>0)for(let i=0;i<3;i++){const a=st.t*6+i*2.09;box(x+Math.cos(a)*.38,top+.18+Math.sin(a*2)*.04,.3+Math.sin(a)*.3,.11,.11,.03,'#ffd84a')}
 }
 
+// ## 9 ═════ Steuerung, Menü und Entwicklermodus ═════
+// --- Entwicklermodus (Laufknopf, God-Mode, Blockieren, FPS-Anzeige, Grafik-Umschalter) ---
+// Im normalen Spiel ist st.dev falsch; dann greift hier nichts außer den Kurzabfragen in Steuerung/Spiellogik.
+let hold=false; // Laufen nur solange Leertaste oder der Laufknopf gedrückt ist
+addEventListener('keyup',e=>{if(e.key===' ')hold=false});
+addEventListener('blur',()=>{hold=false});
+{const rb=document.getElementById('run');let rid=null;
+  const on=e=>{e.preventDefault();rid=e.pointerId;try{rb.setPointerCapture(e.pointerId)}catch(_){}hold=true;rb.classList.add('on')};
+  const off=e=>{if(rid!==null&&e.pointerId!==rid)return;rid=null;hold=false;rb.classList.remove('on')};
+  rb.addEventListener('pointerdown',on);rb.addEventListener('pointerup',off);rb.addEventListener('pointercancel',off);rb.addEventListener('lostpointercapture',off);
+  rb.addEventListener('contextmenu',e=>e.preventDefault())}
+// Tastatur: Leertaste = laufen (und springen), Escape = zurück ins Menü. true = Taste erledigt
+function devKey(e){if(e.key===' ')hold=true;if(e.key==='Escape'&&running&&st.dev){toMenu();return true}return false}
+// Dev-Knöpfe und -Anzeige ein-/ausblenden
+function devUI(show){$('devtag').hidden=$('menu').hidden=$('run').hidden=$('god').hidden=$('rend').hidden=$('sec').hidden=!show;secUI()}
+function secUI(){$('sec').innerHTML='Sektion:<br>'+['Zufall','Gasse','Labyrinth'][FORCE]}
+function godUI(){const g=$('god'),on=!!(st&&st.god);g.classList.toggle('on',on);g.innerHTML=on?'God-Mode<br>an':'God-Mode<br>aus'}
+$('rend').innerHTML=GLM?'Grafik:<br>GPU':'Grafik:<br>CPU';
+$('rend').onclick=()=>{try{localStorage.setItem('gr-2d',GLM?'1':'0');if(GLM)localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()};
+$('god').onclick=()=>{st.god=!st.god;godUI()};
+$('sec').onclick=()=>{FORCE=(FORCE+1)%3;secUI()};
+$('dev').onclick=()=>begin(true);
+$('menu').onclick=toMenu;
+// Vorwärtsbewegung: weich zwischen Stehen (0) und Laufen (1)
+const devGo=dt=>(st.go||0)+((hold?1:0)-(st.go||0))*Math.min(1,dt*8);
+// Kollision im Dev-Modus: God-Mode ignoriert, sonst beim Spurwechsel zurückschieben bzw. von vorn blockieren. Gibt neuen blocked-Wert zurück
+// Welt um m zurückschieben (Figur bleibt vor dem Hindernis stehen)
+function unmove(m){for(const a of[st.obs,st.coinsL,st.bld,st.deco,st.pg])for(const o of a)o.z+=m;st.dist-=m;st.busy=st.busy.map(b=>b+m);st.nextRow+=m;st.bEnd=st.bEnd.map(v=>v+m);st.side=st.side.map(v=>v+m);for(const b of st.blk){b.a+=m;b.b+=m}st.go=0}
+function devCollide(o,p,switching,blocked,mv){if(st.god)return blocked;
+  if(switching&&LX(p.lane)===o.x)p.lane=Math.max(-LANE_MAX,Math.min(LANE_MAX,XI(o.x)+Math.sign(p.x-o.x)));else if(o.z>-.08&&!blocked){blocked=1;unmove(mv)}return blocked}
+// FPS-Anzeige im Dev-Schild (alle 0,5 s aus der Hauptschleife)
+// Anzeige: FPS · Rechenzeit Schnitt/Spitze (letzte 0,5 s) · Qualitätsstufe (P0-P3 = Grafik-PC Plus) · GPU/CPU (+ = Grafik+, PC+ = Grafik-PC Plus)
+function devFPS(fps){if(st&&st.dev)$('devtag').textContent=`${fps} FPS · ${we.toFixed(1)}/${wmx.toFixed(1)} ms · ${PCP?'P'+PL:'S'+QL} · ${GLM?'GPU':'CPU'}${PCP?' PC+':HQ?'+':''}`;wmx=0}
+// --- Steuerung ---
+function input(a){
+  if(!running)return;const p=st.p;
+  if(a==='l'&&p.lane>-LANE_MAX){p.lane--;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
+  if(a==='r'&&p.lane<LANE_MAX){p.lane++;if(HQ&&!LOD&&!(p.roll>0)&&p.y<=groundAt(p.x)+.02)railSparks(p)}
+  if(a==='u'){if(p.coy>0||p.y<=groundAt(p.x)+.02||p.grind){p.vy=JUMP_V;p.roll=0;p.coy=0;p.grind=0;p.jb=0}else p.jb=JUMP_BUFFER}
+  if(a==='d'){if(p.y>groundAt(p.x)+.02)p.vy=DIVE_V;p.roll=ROLL_TIME}
+}
+addEventListener('keydown',e=>{
+  if(devKey(e))return;
+  if((e.key==='Escape'||e.key==='p'||e.key==='P')&&running&&!st.dev){setPause(!paused);return}
+  const m={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'u',w:'u',ArrowDown:'d',s:'d'}[e.key.length===1?e.key.toLowerCase():e.key]; // Großbuchstaben (Feststell- oder Shift-Taste) zählen auch
+  if(m){e.preventDefault();input(m)} // Leertaste springt nie (nur Start/Weiter und im Entwicklermodus Laufen)
+  if(e.key===' ')e.preventDefault();
+  if(!running&&(e.key==='Enter'||e.key===' ')){
+    if(!$('over').hidden){if(performance.now()-deadAt>300)toStart()}
+    else begin();
+  }
+});
+const tp=new Map();
+for(const ev of['touchmove','gesturestart','gesturechange'])document.addEventListener(ev,e=>{if(!e.target.closest?.('.card'))e.preventDefault()},{passive:false});
+document.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
+// Wischen: löst schon während der Bewegung aus, sobald SWIPE_MIN erreicht ist.
+// Pro Berührung nur eine Richtung; t[2]=1 heißt "verbraucht" bis zum Abheben.
+function swipeCheck(e){const t=tp.get(e.pointerId);if(!t||t[2])return;const dx=e.clientX-t[0],dy=e.clientY-t[1];
+  if(Math.max(Math.abs(dx),Math.abs(dy))<SWIPE_MIN)return;
+  t[2]=1;if(Math.abs(dx)>Math.abs(dy))input(dx<0?'l':'r');else input(dy<0?'u':'d')}
+cv.addEventListener('pointerdown',e=>{tp.set(e.pointerId,[e.clientX,e.clientY,0])});
+cv.addEventListener('pointermove',swipeCheck);
+cv.addEventListener('pointercancel',e=>{tp.delete(e.pointerId)});
+cv.addEventListener('pointerup',e=>{swipeCheck(e);tp.delete(e.pointerId)});
+function begin(dev){if(warm)return;if(dev||!st?.fresh)reset();st.fresh=false;st.dev=!!dev;fastUntil=performance.now()+FAST_CHECK_TIME;running=true;paused=false;$('paused').hidden=true;$('pause').hidden=st.dev;$('start').hidden=true;$('over').hidden=true;devUI(st.dev);godUI();cv.focus?.();draw();if(GLM)ctx.flush()} // einmal vorab zeichnen: die teuren ersten Bilder (neue Farben, neue Objekte) passieren, bevor man losläuft
+function toMenu(){prepareRun();running=false;paused=false;$('paused').hidden=true;$('pause').hidden=true;devUI(false);hold=false;$('start').hidden=false;showBest()}
+let paused=false;
+function setPause(v){paused=v;$('paused').hidden=!v;if(!v)lt=performance.now()}
+function showBest(){$('bestStart').textContent=best?`Dein Rekord: ${best}`:''}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running&&st&&!st.dev)setPause(true)});
+let deadAt=0;
+const score=()=>Math.max(0,Math.floor(st.dist)+st.coins*COIN_POINTS-(st.pen||0));
+function toStart(){prepareRun();$('over').hidden=true;$('start').hidden=false;$('go').focus?.()}
+// Grafik+ umschalten (wird gespeichert)
+function hqUI(){$('hq').textContent='Grafik+: '+(HQ?'an':'aus')}
+$('hq').onclick=()=>{HQ=!HQ;try{localStorage.setItem('gr-hq',HQ?'1':'0')}catch(e){}hqUI();
+  if(PCP&&!HQ){try{localStorage.setItem('gr-pcp','0')}catch(e){}location.reload()}};
+hqUI(); // Grafik+ aus schaltet auch PC Plus aus
+// Grafik-PC Plus umschalten (wird gespeichert). Braucht einen anderen Grafik-Kontext (WebGL2), darum lädt die Seite neu
+function pcpUI(){let want=false;try{want=localStorage.getItem('gr-pcp')==='1'}catch(e){}$('pcp').textContent='Grafik-PC Plus: '+(PCP?'an':want?'nicht verfügbar':'aus')}
+$('pcp').onclick=()=>{try{if(localStorage.getItem('gr-pcp')==='1')localStorage.setItem('gr-pcp','0');else{localStorage.setItem('gr-pcp','1');localStorage.setItem('gr-hq','1');localStorage.setItem('gr-2d','0')}}catch(e){}location.reload()};
+pcpUI();
+$('go').onclick=()=>begin(false);
+$('pause').onclick=()=>setPause(true);
+$('resume').onclick=()=>setPause(false);
+$('quit').onclick=toMenu;
+$('again').onclick=()=>{toStart();showBest()};
+
+// ## 10 ═════ Hauptschleife, Qualitätsstufen, Vorladen, Start ═════
 let lt=performance.now();
-// ===== Hauptschleife & automatische Qualitätsanpassung =====
+// --- Hauptschleife & automatische Qualitätsanpassung ---
 // Stufen (Anzeige S0-S3): S0 = Bildschirmtakt + alle Details, S1 = 60 FPS + alle Details,
 // S2 = 60 FPS ohne die teuren Grafik+-Effekte (Lichtkegel, Pfützen, Tauben), S3 = 60 FPS + weniger Details (LOD 1).
 // Reicht S3 nicht, sinkt nur noch die Auflösung (QS). Jede Stufe hat ihr eigenes Zeitbudget pro Bild (1000/Ziel-FPS).
 // Grafik-PC Plus (eigene Stufe darüber): P0-P3 senken nur Schattenkarte und Filter-Taps leicht, Ziel und Obergrenze 30 FPS (siehe PCP_Q).
-let wmx=0,we=5,fn=0,LOD=0,QL=0,FX=false,fc2=0,fT=0,lastF=60,good=0,bad=0,cool=0,coolD=10000,upAt=-1e9;const QB=QS;
+let wmx=0,we=5,fn=0,LOD=0,QL=0,FX=false,fc2=0,fT=0,lastF=60,good=0,bad=0,cool=0,coolD=10000,upAt=-1e9;
+const QB=QS;
 const QL_MAX=3;
 let lr=0,tk=16.7,odd=0,acc=0;
 // Ziel-FPS einer Stufe: S0 = Bildschirmtakt (über ~95 Hz nur jedes 2. Bild), ab S1 höchstens 60
@@ -1515,7 +1551,7 @@ function qDown(t){coolD=t-upAt<20000?Math.min(120000,coolD*2):10000;cool=t+coolD
   if(PCP&&PL<PL_MAX)PL++;else if(!PCP&&QL<QL_MAX)setQL(QL+1);else if(QS>.9){QS-=.1;needResize=true}good=bad=0}
 // hoch: erst Auflösung zurück, dann Stufe
 function qUp(t){upAt=t;if(QS<QB-.01){QS=Math.min(QB,QS+.05);needResize=true}else if(PCP&&PL>0)PL--;else if(!PCP&&QL>0)setQL(QL-1);good=bad=0}
-// ===== Vorladen im Startmenü (Grafik-PC Plus) =====
+// --- Vorladen im Startmenü (Grafik-PC Plus) ---
 // Ohne das ruckelt es die ersten 20-30 s: Die Automatik startete im Spiel auf der höchsten Stufe und brauchte je Stufe rund 10 s.
 // Jetzt im Menü: 1) jeden Abschnitt einmal zeichnen (Shader, Puffer, Farben, JavaScript-Übersetzung), 2) ungedeckelt messen und
 // die Stufe wählen – mit denselben Schwellen wie im Spiel, die Bildqualität ist also die, die sich auch bisher eingestellt hat.
@@ -1555,7 +1591,7 @@ if(running&&!paused)update(dt);if(st){const pp=st.p,g0=groundAt(pp.x);if(pp.y<=g
 function start(d){d=d||{};if(d.st&&d.running){st=d.st;running=true;$('start').hidden=true;devUI(st.dev);godUI();$('pause').hidden=st.dev}else{prepareRun();if(PCP){warm={i:0,len:1,n:0,sum:0,cpu:0,time:0,last:0,down:0};warmUI()}}showBest();lt=performance.now();requestAnimationFrame(loop)}
 try{window.claude?.hot?.snapshot?.(()=>({st,running}))}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
-// ===== Offline (Service Worker, nur über http/https, z. B. GitHub Pages) =====
+// --- Offline (Service Worker, nur über http/https, z. B. GitHub Pages) ---
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 </script>
