@@ -263,7 +263,7 @@ const PCP_B=(()=>{const m=Math.hypot(...PCP_SUN),L=PCP_SUN.map(v=>v/m),q=Math.hy
   return{L,ex,ey,cx:(ax[0]+ax[1])/2,cy:(ay[0]+ay[1])/2,hx:(ax[1]-ax[0])/2+.5,hy:(ay[1]-ay[0])/2+.5,lzMax,dz:lzMax-az[0]}})();
 // Weltposition zu einem Bildpunkt: P_PC legt sie an seinem Ergebnis ab (r[2..4], r[5] = px je m) und trägt den Ring-Index in PCH ein
 const PCH=new Int32Array(1<<17).fill(-1),pkey=(x,y)=>(Math.imul((x*1024)|0,73856093)^Math.imul((y*1024)|0,19349663))>>>15;
-function P_PC(x,y,z){const s=D/(z+D),zz=z>0?z:0,i=pri,r=PR[i],k=U*s;pri=(i+1)&8191;
+function P_PC(x,y,z){if(z<CL)z=CL;const s=D/(z+D),zz=z>0?z:0,i=pri,r=PR[i],k=U*s;pri=(i+1)&8191;
   r[0]=cx+(x-camX+CV*zz*zz)*k;r[1]=hy+(gy-hy)*s-(y-camY)*k;r[2]=x;r[3]=y;r[4]=z;r[5]=k;PCH[pkey(r[0],r[1])]=i;return r}
 // Schnellwege für die häufigsten Zeichenhelfer (quad, poly, bflush): Weltposition direkt mitgeben statt über den Bildpunkt suchen
 const pcMt=a=>ctx.moveTo(a[0],a[1],a[2],a[3],a[4],a[5]),pcLt=a=>ctx.lineTo(a[0],a[1],a[2],a[3],a[4],a[5]);
@@ -281,7 +281,7 @@ void main(){vC=c;vW=w.xyz;vF=int(w.w+.5);float q=vF==0?1.:(w.z+D)/D; // q: Tiefe
 // Tiefenbilder (Sonne K=1: Art 1+2, Höhe von oben K=2: nur Art 1); fast durchsichtige Flächen werfen nichts
 PCP_DVS=`#version 300 es
 in vec4 c;in vec4 w;uniform mat4 M;uniform int K;out float vY;
-void main(){int f=int(w.w+.5);vY=w.y;gl_Position=c.a>.45&&(f==1||f==2&&K==1)?M*vec4(w.xyz,1):vec4(2,2,2,1);}`,
+void main(){int f=int(w.w+.5);vY=w.y;gl_Position=c.a>.45&&(f==1||f==2&&K==1)||f==5||f==6&&K==1?M*vec4(w.xyz,1):vec4(2,2,2,1);}`,
 PCP_SFS=`#version 300 es
 precision mediump float;void main(){}`,
 PCP_HFS=`#version 300 es
@@ -396,12 +396,13 @@ function makeGLP(gl,cv){
     if(wx===undefined)SL[sn-1]=0;else{const j=4*pn;PW[j]=wx;PW[j+1]=wy;PW[j+2]=wz;PW[j+3]=k}pn++}
   const pv=(i,c,a,f)=>vtx(PX[2*i],PX[2*i+1],c,a,PW[4*i],PW[4*i+1],PW[4*i+2],f);
   // Art der Ecken: Farbe selbstleuchtend -> 4, Striche/Kreise werfen keine AO -> mindestens 2
-  const kind=(ok,c,thin)=>{const b=o.pcc;return!ok||!b?0:c[4]?4:thin&&b===1?2:b};
+  // Nur zum Durchsehen ausgeblendete Flächen (fade) werfen weiter Schatten (5/6 wie 1/2), sonst springt die Helligkeit großer Flächen
+  const kind=(ok,c,thin)=>{const b=o.pcc;if(!ok||!b)return 0;if(c[4])return 4;const k=thin&&b===1?2:b;return k<3&&o.fade<1&&c[3]*o.globalAlpha<=.45&&c[3]*o.globalAlpha/o.fade>.45?k+4:k};
   // Kreis: Weltpunkte als Scheibe zur Kamera (Radius px / Maßstab)
   const CT=[];function ctab(N){let t=CT[N];if(!t){t=CT[N]=new Float32Array(2*N+2);for(let i=0;i<=N;i++){t[2*i]=Math.cos(i/N*6.2832);t[2*i+1]=Math.sin(i/N*6.2832)}}return t}
   function circ(x,y,rx,ry,c,a,wx,wy,wz,k,f){const N=Math.max(10,Math.min(32,(rx+ry)|0)),t=ctab(N),qx=f?rx/k:0,qy=f?ry/k:0;
     for(let i=0;i<2*N;i+=2){vtx(x,y,c,a,wx,wy,wz,f);vtx(x+t[i]*rx,y+t[i+1]*ry,c,a,wx+t[i]*qx,wy-t[i+1]*qy,wz,f);vtx(x+t[i+2]*rx,y+t[i+3]*ry,c,a,wx+t[i+2]*qx,wy-t[i+3]*qy,wz,f)}}
-  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,pcc:1,
+  const o={canvas:cv,fillStyle:'#000',strokeStyle:'#000',lineWidth:1,lineCap:'butt',lineJoin:'miter',globalAlpha:1,imageSmoothingEnabled:true,isGL:true,pcc:1,fade:1,
     setTransform(){},save(){},restore(){},clip(){},drawImage(){},
     beginPath(){pn=0;sn=0;this._c=0},
     moveTo(x,y,a,b,c,d){if(sn>=SS.length){let t=new Int32Array(SS.length*2);t.set(SS);SS=t;t=new Uint8Array(SK.length*2);t.set(SK);SK=t;t=new Uint8Array(SL.length*2);t.set(SL);SL=t}
@@ -477,7 +478,8 @@ let CV=0;
 // Optimierung: P gibt Punkte aus einem Ring vorab angelegter Arrays zurück statt tausender neuer Arrays pro Bild (weniger GC-Ruckler).
 // Folge: ein Ergebnis von P nur kurz benutzen, nie über Bilder hinweg speichern (nach 8192 weiteren Aufrufen wird es überschrieben).
 const PR=[];for(let i=0;i<8192;i++)PR.push(PCP?[0,0,0,0,0,0]:[0,0]);let pri=0;
-function P(x,y,z){const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x-camX+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
+function P(x,y,z){if(z<CL)z=CL; // Near-Plane: hinter der Kamera würde die Projektion umklappen und riesige Flächen aufspannen
+  const s=D/(z+D),zz=z>0?z:0,r=PR[pri];pri=(pri+1)&8191;r[0]=cx+(x-camX+CV*zz*zz)*U*s;r[1]=hy+(gy-hy)*s-(y-camY)*U*s;return r}
 if(PCP)P=P_PC; // Grafik-PC Plus: merkt sich zusätzlich die Weltposition
 const ZS=[-4.3,-2,-1,0,2,4,7,10,14,19,25,32,40,50,62,80,105,140,185];
 const FARC=['#8d9096','#9a8f88','#878c93','#a09a90','#7f868f','#94887f'];
@@ -505,7 +507,7 @@ function shade0(hex,f){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,
 function qs(a,b,c,d,col,e){quad(a,b,c,d,col);if(e){ctx.strokeStyle=e;ctx.lineWidth=1;ctx.stroke()}}
 function box(x,y,z,w,h,d,col){
   const x0=x-w/2,x1=x+w/2,y1=y+h,z1=z+d,p0=P(x0,y,z),p1=P(x1,y,z);
-  const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]);if(mx<-4||mn>W+4)return;
+  const f0=P(x0,y,z1),f1=P(x1,y,z1),mx=Math.max(p0[0],p1[0],f0[0],f1[0]),mn=Math.min(p0[0],p1[0],f0[0],f1[0]),cm=PCP?W:4;if(mx<-cm||mn>W+cm)return; // PC Plus: Werfer knapp neben dem Bild behalten ihren Schatten
   const big=LOD===0&&z<(GLM?45:28)*DX&&Math.abs(p1[0]-p0[0])>6,e=big?'rgba(15,18,22,.35)':null;
   if(y1<CH+camY)qs(P(x0,y1,z),P(x1,y1,z),P(x1,y1,z1),P(x0,y1,z1),PCP?col:shade(col,.32),e); // PC Plus: Flächen ohne aufgemalte Helligkeit, das macht das Licht
   // Seitenwand sichtbar? Ein Rand zeigt zur Kamera, wenn sein hinteres Ende im Bild weiter zur Mitte liegt als das vordere. Gilt auch in Kurven und mit seitlich versetzter Kamera (vorher nur: Block links/rechts der Bildmitte).
@@ -853,7 +855,7 @@ function update(dt){
   for(let i=0;i<3;i++)st.busy[i]-=mv;st.nextRow-=mv;
   while(st.nextRow<FAR-10){const z=Math.max(st.nextRow,8);st.nextRow=z+spawnChunk(z)+Math.max(ROW_GAP_MIN,ROW_GAP_MAX-st.dist*ROW_GAP_SHRINK)}
   // nur neu filtern, wenn wirklich etwas weg muss (spart pro Bild mehrere neue Listen -> weniger Ruckler durch Speicherbereinigung)
-  if(st.obs.some(o=>o.z+o.d<=-3))st.obs=st.obs.filter(o=>o.z+o.d>-3);if(st.coinsL.some(o=>o.z<=-3||o.got))st.coinsL=st.coinsL.filter(o=>o.z>-3&&!o.got);if(st.bld.some(o=>o.z+o.d<=-4))st.bld=st.bld.filter(o=>o.z+o.d>-4);
+  if(st.obs.some(o=>o.z+o.d<=-4.3))st.obs=st.obs.filter(o=>o.z+o.d>-4.3);if(st.coinsL.some(o=>o.z<=CL||o.got))st.coinsL=st.coinsL.filter(o=>o.z>CL&&!o.got);if(st.bld.some(o=>o.z+o.d<=-4))st.bld=st.bld.filter(o=>o.z+o.d>-4);
   if(!st.bEnd)st.bEnd=[FAR+5,FAR+5];st.bEnd[0]-=mv;st.bEnd[1]-=mv;for(const s of[-1,1])while(st.bEnd[s<0?0:1]<FAR+5)addBld(s);
   st.side[0]-=mv;st.side[1]-=mv;for(const b of st.blk){b.a-=mv;b.b-=mv}if(st.blk.some(b=>b.b<=-5))st.blk=st.blk.filter(b=>b.b>-5);
   for(let i=0;i<2;i++)while(st.side[i]<FAR-10){const z=Math.max(st.side[i],10);st.side[i]=z+spawnSide(i?1:-1,z)+8+Math.random()*10}
@@ -960,37 +962,30 @@ function drawScene(){
   if(!st)return;
   if(HQ&&LOD<2&&!PCP)hqShadows(); // PC Plus: echte Schatten statt aufgemalter
   itn=0;
-  const sk=o=>{const e=o.z+o.d;return o.z<.1&&e>.1?.2:Math.max(o.z,CL)};
   for(const b of st.bld)itm(b.z+b.d+.01,b.z+b.d,Math.max(b.z,CL),0,b);
-  for(const o of st.deco)if(o.z<FAR_N+5)itm(Math.max(o.z,CL),o.z+o.d,undefined,1,o);
+  for(const o of st.deco)if(o.z<FAR_N+5){itm(Math.max(o.z,CL),o.z+o.d,undefined,1,o);decoBox(o)}
   for(const o of st.obs){
     const oe=o.z+o.d;if(o.t==='dec'||o.nd)continue;
     if(o.t==='office'){const pl=st.p;itm(oe+.02,oe,undefined,2,o,0,0,pl.y<1.9&&Math.abs(pl.x)<3.3&&o.z<.35);if(!(o.z<2))itm(o.z,oe,undefined,3,o);continue}
     const T=OT[o.t];
     if(T&&T.chunk){const pl=st.p;for(let a=o.z;a<oe-.01;a+=T.chunk){const b=Math.min(a+T.chunk,oe),under=T.under&&Math.abs(o.x-pl.x)<.6&&pl.y<T.under&&a<.35&&b>CL;
-      itm(under?.04:(a<.1&&b>.1?.2:Math.max(a,CL)),b,undefined,4,o,a,b,under)}continue}
-    if(o.t==='scaf'){const pl=st.p,n=Math.round(o.d/1.2);
-      for(let i=0;i<=n;i++){const pz=o.z+i*1.2;itm(Math.max(pz-.04,CL),pz+.1,undefined,5,o,i,n)}
-      for(let lv=1;lv<=2;lv++){const lim=lv===1?2.0:3.4;for(let a=o.z;a<oe-.01;a+=2.4){const b=Math.min(a+2.4,oe),under=(Math.abs(o.x-pl.x)<.6||Math.abs(o.x)<1.5&&Math.sign(pl.x)===Math.sign(o.x)&&Math.abs(pl.x)>1.6)&&pl.y<lim&&a<.35&&b>CL;
-        itm(under?.05-lv*.001:(a<.1&&b>.1?.2:Math.max(a,CL))-.0005*lv,b,undefined,6,o,a,b,under,lv)}}
+      itm(a,b,undefined,4,o,a,b,under);obsBox(o,a,b)}continue}
+    if(o.t==='scaf'){const pl=st.p,n=Math.round(o.d/1.2),sg=Math.sign(o.x),x0=o.x-sg*.5,x1=sg*2.65;
+      // Stützen je Ebene getrennt: nur so lassen sie sich sauber unter bzw. über die Bretter sortieren
+      for(let i=0;i<=n;i++){const pz=o.z+i*1.2-.04,pe=pz+(i<n?1.2:.07);for(let h=0;h<3;h++){itm(pz,pe,undefined,5,o,i,n,h);boxed(x0,x1,SCAF_Y[h],SCAF_Y[h+1],pz,pe)}}
+      for(let lv=1;lv<=2;lv++){const lim=lv===1?2.0:3.4,ly=lv===1?2.1:3.6;for(let a=o.z;a<oe-.01;a+=2.4){const b=Math.min(a+2.4,oe),under=(Math.abs(o.x-pl.x)<.6||Math.abs(o.x)<1.5&&Math.sign(pl.x)===Math.sign(o.x)&&Math.abs(pl.x)>1.6)&&pl.y<lim&&a<.35&&b>CL;
+        itm(a,b,undefined,6,o,a,b,under,lv);boxed(x0,x1,ly,ly+.1,a,b)}}
       continue}
-    itm(sk(o),oe,undefined,7,o)}
-  // Optimierung: auf welchem Hindernis eine Münze liegt, ändert sich nicht -> einmal suchen und an der Münze merken (vorher jedes Bild Münzen x Hindernisse)
-  const ck=c=>{if(c.ob===undefined)c.ob=st.obs.find(o=>o.top&&Math.abs(o.x-c.x)<.1&&c.z>=o.z-.1&&c.z<=o.z+o.d&&c.y>=o.top)||null;const o=c.ob;if(!o)return c.z;
-    const L=OT[o.t]?.chunk??(o.t==='scaf'?2.4:0);if(!L)return sk(o)-.001;const a=o.z+Math.max(0,Math.floor((c.z-o.z)/L))*L,b=a+L;
-    return(a<.1&&b>.1?.2:Math.max(a,CL))-(o.t==='scaf'&&c.y<SCAF_TOP2?.00075:.003)}; // Gerüst: Münze der unteren Ebene nach Ebene 1, aber vor Ebene 2 malen
+    itm(o.z,oe,undefined,7,o);obsBox(o,o.z,oe)}
   // Münzen unter/über einem Büroboden ausblenden, wenn man auf der anderen Seite des Bodens ist
   const offs=st.obs.filter(o=>o.t==='office'),pY=st.p.y,hidC=c=>offs.some(o=>c.z>=o.z&&c.z<=o.z+o.d&&(c.y<2.2?pY>=1.9:pY<1.9&&o.z<0&&o.z+o.d>0));
-  for(const c of st.coinsL)if(c.z<FAR_N&&!hidC(c))itm(ck(c),undefined,undefined,8,c);
-  for(const q of st.pf||[])if(q.z>CL)itm(q.z,undefined,undefined,9,q);
-  itm(.1,undefined,undefined,10,null);
-  if(FX)for(const q of st.pg)if(q.z>CL&&q.z<PIGEON_DIST*DX)itm(q.z,undefined,undefined,11,q);
+  for(const c of st.coinsL)if(c.z<FAR_N&&!hidC(c)){const k=c.big?2:1;itm(c.z,c.z+.08*k,undefined,8,c);boxed(c.x-.16*k,c.x+.16*k,c.y,c.y+.32*k,c.z,c.z+.08*k)}
+  for(const q of st.pf||[])if(q.z>CL){itm(q.z,q.z+.01,undefined,9,q);boxed(q.x-q.r,q.x+q.r,q.y-q.r,q.y+q.r,q.z,q.z+.01)}
+  {const p=st.p;itm(-.3,.45,undefined,10,null);boxed(p.x-.38,p.x+.38,p.y,p.y+(p.roll>0?.8:1.25),-.3,.45)}
+  if(FX)for(const q of st.pg)if(q.z>CL&&q.z<PIGEON_DIST*DX){itm(q.z,q.z+.2,undefined,11,q);boxed(q.x-.26,q.x+.26,q.y,q.y+.25,q.z,q.z+.2)}
   if(HQ&&!LOD)wireItems(offs);
-  ITS.length=itn;ITS.sort(byZ);
-  for(let i=0;i<itn;i++){const it=ITS[i];if((it.e??it.z)<CL)continue;
-    // Freiraum um die Kamera: Hindernisse, die auf Kamerahöhe direkt neben/vor der Kamera liegen, blenden weich aus statt ins Bild zu platzen
-    let kf=1;const ko=it.o;if(it.z<CL+KEEP_FADE&&ko&&SIDE_ORD(it.k)&&typeof ko.x==='number'&&Math.abs(ko.x-camX)<KEEP_HW+KEEP_MARGIN&&camY+CH<(ko.top??ko.h??2.3)+KEEP_MARGIN)kf=Math.max(0,(it.z-CL)/KEEP_FADE);
-    if(kf<.03)continue;ctx.globalAlpha=kf;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it)}
+  ITS.length=itn;ITS.sort(byZ);orderBoxes();
+  for(let i=0;i<itn;i++)emit(ITS[i]);
   FOGK=0;ctx.globalAlpha=1;
   ctx.lineCap='butt';PCC(4);
   for(const q of st.sp){if(q.z<CL)continue;const a=P(q.x,q.y,q.z),b=P(q.x-q.vx*.04,q.y-q.vy*.04,q.z-q.vz*.04);ctx.strokeStyle=`rgba(255,${190+(q.life*120|0)},80,${Math.min(1,q.life*4)})`;ctx.lineWidth=Math.max(1.5,U*.02*D/(q.z+D));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
@@ -1002,24 +997,71 @@ function drawScene(){
 // hunderte neue Objekte und Funktionen (je Haus, Münze, Partikel) -> Müll für die Speicherbereinigung -> Ruckel-Spitzen.
 // k = Art (siehe drawItem), o = Objekt, a/b/u/v = Zusatzwerte je Art
 const ITP=[],ITS=[];let itn=0;
-// Malreihenfolge: von hinten nach vorn. Zwei Hindernisse nebeneinander (andere Spur, Längen überlappen sich) sortiert nur die Tiefe falsch:
-// dann zuerst das, was seitlich weiter von der Kamera entfernt ist, damit das nähere seine Seitenwand darüber malt (vorher steckte z.B. ein Zug im Nachbarzug).
+// Malreihenfolge (ohne Tiefentest, hinten nach vorn): Grundordnung ist die vordere Kante z. Für Objekte, die sich in der Länge überlappen,
+// entscheidet die Lage ihrer Quader zur Kamera: seitlich getrennt -> das der Kamera fernere zuerst; übereinander -> das auf der
+// Kamera-Seite liegende zuletzt. Die Regeln sind widerspruchsfrei (anders als der frühere Sortier-Vergleich, dessen Ergebnis
+// von Bild zu Bild springen konnte: flackernde Gerüste, Rampen vor Gerüsten).
 const SIDE_ORD=k=>k===4||k===6||k===7;
-const byZ=(a,b)=>{
-  if(SIDE_ORD(a.k)&&SIDE_ORD(b.k)&&a.o!==b.o&&typeof a.o.x==='number'&&typeof b.o.x==='number'&&Math.abs(a.o.x-b.o.x)>.5&&a.z<b.e-.05&&b.z<a.e-.05){
-    const da=Math.abs(a.o.x-camX),db=Math.abs(b.o.x-camX);if(Math.abs(da-db)>.05)return db-da}
-  return b.z-a.z};
-function itm(z,e,fz,k,o,a,b,u,v){let r=ITP[itn];if(!r)r=ITP[itn]={z:0,e:0,fz:0,k:0,o:null,a:0,b:0,u:0,v:0};
-  r.z=z;r.e=e;r.fz=fz;r.k=k;r.o=o;r.a=a;r.b=b;r.u=u;r.v=v;ITS[itn++]=r}
-const PA={a:0,b:0,k:undefined,i:0,n:0}; // ein Teil-Objekt für drawObs, wird wiederverwendet
+const byZ=(a,b)=>b.z-a.z;
+const SCAF_Y=[0,2.2,3.7,4.5]; // Höhen, an denen die Gerüststützen geteilt werden
+function itm(z,e,fz,k,o,a,b,u,v){let r=ITP[itn];if(!r)r=ITP[itn]={z:0,e:0,fz:0,k:0,o:null,a:0,b:0,u:0,v:0,bx:false,x0:0,x1:0,y0:0,y1:0,z0:0,z1:0,m:false,p:[]};
+  r.z=z;r.e=e;r.fz=fz;r.k=k;r.o=o;r.a=a;r.b=b;r.u=u;r.v=v;r.bx=false;r.m=false;r.p.length=0;ITS[itn++]=r}
+// Quader zum zuletzt angelegten Eintrag (x in beliebiger Reihenfolge). Sein Sortierwert ist immer die vordere Kante
+function boxed(xa,xb,y0,y1,z0,z1){const r=ITS[itn-1];r.bx=true;r.x0=Math.min(xa,xb);r.x1=Math.max(xa,xb);r.y0=y0;r.y1=y1;r.z0=r.z=Math.max(z0,CL);r.z1=Math.max(z1,CL)}
+function obsBox(o,a,b){const x=o.x,sg=Math.sign(x);
+  switch(o.t){
+    case 'train':boxed(x-.45,x+.45,0,2.35,a,b);break;
+    case 'annex':boxed(sg*1.68,sg*2.8,0,2.37,a,b);break;
+    case 'canopy':boxed(sg*1.69,sg*2.64,2.13,2.27,a,b);break;
+    case 'balc':boxed(x-sg*.5,sg*2.65,.25,1.67,a,b);break;
+    case 'desk':boxed(x-.45,x+.45,2.2,3.07,a,b);break;
+    case 'copier':boxed(x-.36,x+.36,2.2,3.43,a,b);break;
+    case 'ibar':boxed(x-.45,x+.45,2.2,3.37,a,b);break;
+    case 'bent':boxed(x-.85,x+.85,0,.8,a-1.45,b+.4);break;
+    case 'steam':boxed(x-.44,x+.44,0,.05,a,b);break;
+    case 'ramp':boxed(x-.45,x+.45,0,o.h,a,b);break;
+    default:boxed(x-.46,x+.46,0,o.t==='high'?1.6:o.t==='low'?o.h:o.top||1,a,b)}}
+function decoBox(o){const x=o.x,z=o.z;
+  // flach am Boden (Efeu, Lichtschein): liegt unter allem, was darüber steht
+  if(o.k==='ivy')boxed(x,x-o.s*o.reach,-.01,0,z-.9,z+.9);
+  else if(o.k==='glow')boxed(-.5,.5,-.01,0,z,z+o.d);
+  else if(o.k==='tree')boxed(x-.5,x+.5,.25,2.2,z,z+o.d);
+  else if(o.k==='bench')boxed(x-.25,x+.25,.25,.9,z,z+o.d);
+  else if(o.k==='bin')boxed(x-.16,x+.16,.25,.8,z,z+o.d);
+  else if(o.k==='lamp')boxed(x,x-o.s*.56,.25,3,z-.04,z+.16);
+  else if(o.k==='lights'||o.k==='wash')boxed(-STRUNG_X,STRUNG_X,o.y-.7,o.y,z,z+.01)}
+const BXS=[]; // Einträge mit Quader, in Sortier-Reihenfolge
+// Muss a vor b gemalt werden (1), b vor a (-1) oder ist es egal (0)? a und b überlappen sich in z
+// Sind die Quader seitlich UND in der Höhe getrennt und beide Regeln widersprechen sich, können sie sich im Bild nicht überdecken (0).
+function before(a,b){
+  if(a.y1<=0!==b.y1<=0)return a.y1<=0?1:-1; // flach am Boden: immer zuerst
+  // Befahrbares (Rampe, aufgebogene Schiene) liegt immer unter Figur, Münzen und Teilchen darüber
+  const ra=a.k===7&&(a.o.t==='ramp'||a.o.t==='bent'),rb=b.k===7&&(b.o.t==='ramp'||b.o.t==='bent');
+  if(ra!==rb){const q=ra?b:a,r=ra?a:b;if(q.k>=8&&q.x0<r.x1&&q.x1>r.x0)return ra?1:-1}
+  const zc=Math.max(0,a.z0,b.z0),ex=camX-CV*zc*zc,ey=camY+CH;
+  const sx=a.x1<=b.x0+.02?(ex>=b.x0?1:ex<=a.x1?-1:0):b.x1<=a.x0+.02?(ex>=a.x0?-1:ex<=b.x1?1:0):0;
+  const sy=a.y1<=b.y0+.02?(ey>=b.y0?1:ey<=a.y1?-1:0):b.y1<=a.y0+.02?(ey>=a.y0?-1:ey<=b.y1?1:0):0;
+  return sx&&sy&&sx!==sy?0:sx||sy}
+function orderBoxes(){let n=0;
+  for(let i=0;i<itn;i++){const b=ITS[i];if(!b.bx||b.z1<=CL)continue;
+    for(let j=n-1;j>=0;j--){const a=BXS[j];if(a.z0>=b.z1-.02)break; // ab hier liegt alles klar weiter hinten
+      const r=before(a,b);if(r>0)b.p.push(a);else if(r<0)a.p.push(b)}
+    BXS[n++]=b}}
+// Eintrag zeichnen, vorher alles, was darunter/dahinter liegen muss
+function emit(it){if(it.m)return;it.m=true;const p=it.p;for(let i=0;i<p.length;i++)emit(p[i]);
+  if((it.e??it.z)<CL)return;
+  // Freiraum um die Kamera: Hindernisse, die auf Kamerahöhe direkt neben/vor der Kamera liegen, blenden weich aus statt ins Bild zu platzen
+  let kf=1;const ko=it.o;if(it.z<CL+KEEP_FADE&&ko&&SIDE_ORD(it.k)&&typeof ko.x==='number'&&Math.abs(ko.x-camX)<KEEP_HW+KEEP_MARGIN&&camY+CH<(ko.top??ko.h??2.3)+KEEP_MARGIN)kf=Math.max(0,(it.z-CL)/KEEP_FADE);
+  if(kf<.03)return;ctx.globalAlpha=kf;ctx.fade=kf;const fz=it.fz??it.z;FOGK=fz>900?0:Math.min(.6,Math.max(0,(fz-45*DX)/45));drawItem(it);ctx.fade=1}
+const PA={a:0,b:0,k:undefined,i:0,n:0,h:0}; // ein Teil-Objekt für drawObs, wird wiederverwendet
 function drawItem(r){const o=r.o;switch(r.k){
   case 0:drawBld(o);break;
   case 1:drawDeco(o);break;
   case 2:drawOffice(o,'in',r.u);break;
   case 3:drawOffice(o,'tower');break;
-  case 4:if(r.u)ctx.globalAlpha*=.35;PA.k=undefined;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;          // Stück eines langen Objekts
-  case 5:PA.k='bay';PA.i=r.a;PA.n=r.b;PA.a=PA.b=undefined;drawObs(o,PA);break;                      // Gerüst: Stützen
-  case 6:if(r.u)ctx.globalAlpha*=.35;PA.k=r.v;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;                 // Gerüst: Ebene
+  case 4:if(r.u){ctx.globalAlpha*=.35;ctx.fade*=.35}PA.k=undefined;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;          // Stück eines langen Objekts
+  case 5:PA.k='bay';PA.i=r.a;PA.n=r.b;PA.h=r.u;PA.a=PA.b=undefined;drawObs(o,PA);break;                      // Gerüst: Stützen
+  case 6:if(r.u){ctx.globalAlpha*=.35;ctx.fade*=.35}PA.k=r.v;PA.a=r.a;PA.b=r.b;drawObs(o,PA);break;                 // Gerüst: Ebene
   case 7:drawObs(o);break;
   case 8:{PCC(2);const k=o.big?2:1,s=.32*k*Math.abs(Math.cos(st.t*5+o.z));box(o.x,o.y,o.z,Math.max(.06,s),.32*k,.08*k,o.big?'#ffd84a':'#ffc21a');PCC(1);break} // Münze (PC Plus: wirft Schatten, keine AO)
   case 9:{PCC(3);const ga=ctx.globalAlpha;ctx.globalAlpha=ga*Math.min(.8,o.life*.9)*Math.min(1,Math.max(0,(o.z+.3)/1.4));if(ctx.globalAlpha>=.02)blob(o.x,o.y,o.z,o.r*(o.m>1?1.8-o.life*.5:1),o.c||'#f4f7f8');ctx.globalAlpha=ga;PCC(1);break} // Dampf/Staub (PC Plus: wirft nichts)
@@ -1139,7 +1181,7 @@ function dust(p){for(let i=0;i<DUST_N;i++){const a=i/DUST_N*6.283;st.pf.push({x:
 // Funken an den Schienen beim Gleiswechsel am Boden
 function railSparks(p){for(let i=0;i<4;i++)st.sp.push({x:p.x+(Math.random()-.5)*.3,y:p.y+.03,z:.1,vx:(Math.random()-.5)*2,vy:.8+Math.random()*1.8,vz:-(1.5+Math.random()*4),life:.15+Math.random()*.2})}
 function wq(xs,y,z,h,d,col){quad(P(xs,y,z),P(xs,y+h,z),P(xs,y+h,z+d),P(xs,y,z+d),col)}
-function fq(x,y,z,w,h,col){quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
+function fq(x,y,z,w,h,col){if(z<CL)return;quad(P(x,y,z),P(x+w,y,z),P(x+w,y+h,z),P(x,y+h,z),col)}
 let BT=null;
 function bq(col,a,b,c,d){(BT[col]||(BT[col]=[])).push(a,b,c,d)}
 function bflush(stroke){for(const col in BT){const L=BT[col];ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<L.length;i+=4){ctx.moveTo(L[i][0],L[i][1]);ctx.lineTo(L[i+1][0],L[i+1][1]);ctx.lineTo(L[i+2][0],L[i+2][1]);ctx.lineTo(L[i+3][0],L[i+3][1]);ctx.closePath()}ctx.fill();if(stroke){ctx.strokeStyle='rgba(18,38,14,.55)';ctx.lineWidth=1;ctx.stroke()}}BT=null}
@@ -1256,17 +1298,17 @@ function drawObs(o,part){
     fq(x-.15,1.95,z-.008,.3,.12,'#e8a13a');
   }else if(o.t==='scaf'&&o.z+o.d>CL){
     const pa=part||{},sg=Math.sign(o.x),inn=o.x-sg*.5,out=sg*2.65,cx=(inn+out)/2,w=Math.abs(out-inn);
-    if(pa.k==='bay'){const i=pa.i,pz=o.z+i*1.2-.04;
-      if(pz>=CL)for(const px of[inn,o.x+sg*.48,out-sg*.1])box(px,0,pz,.07,4.5,.07,'#8e959c');
-      if(i<pa.n){const z0=o.z+i*1.2,z1=z0+1.2;if(z0>=CL){ctx.strokeStyle='#7d848b';ctx.lineCap='butt';ctx.lineWidth=Math.max(1.5,U*.03*D/(z0+D));
-        for(const[y0,y1]of[[0,2.1],[2.2,3.6]]){const a=P(inn,y0,i%2?z1:z0),b=P(inn,y1,i%2?z0:z1);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}}}
+    if(pa.k==='bay'){const i=pa.i,h=pa.h,pz=o.z+i*1.2-.04,y0=SCAF_Y[h];
+      for(const px of[inn,o.x+sg*.48,out-sg*.1])box(px,y0,pz,.07,SCAF_Y[h+1]-y0,.07,'#8e959c');
+      if(i<pa.n&&h<2){const z0=o.z+i*1.2,z1=z0+1.2;if(z0>=CL){ctx.strokeStyle='#7d848b';ctx.lineCap='butt';ctx.lineWidth=Math.max(1.5,U*.03*D/(z0+D));
+        const ya=h?2.2:0,yb=h?3.6:2.1,a=P(inn,ya,i%2?z1:z0),b=P(inn,yb,i%2?z0:z1);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}}
       return}
     const ly=pa.k===2?3.6:pa.k===1?2.1:null;if(ly===null)return;
     const z=Math.max(pa.a,CL),d=pa.b-z;if(d<=0)return;
     box(cx,ly,z,w,.1,d,'#a47e4a');for(let k=1;k<5;k++){const lx=inn+sg*k*w/5;quad(P(lx,ly+.102,z),P(lx+.025,ly+.102,z),P(lx+.025,ly+.102,z+d),P(lx,ly+.102,z+d),'#6e5330')}
     box(inn+sg*.04,ly+.1,z,.04,.12,d,'#d98a2b');box(inn+sg*.04,ly+.6,z,.04,.04,d,'#8e959c');
     if(pa.a===o.z&&o.z>=CL){fq(o.x-.5,ly-.05,o.z-.01,1,.16,'#d23b2b');for(const k of[-.3,0,.3])fq(o.x+k-.06,ly-.05,o.z-.012,.12,.16,'#f2f2f2')}
-  }else if(o.z<CL){return
+  }else if(o.z+o.d+.4<=CL){return // ganz hinter der Schnittkante (Teile davor zeichnet P() abgeschnitten)
   }else if(o.t==='balc'){
     const sg=Math.sign(o.x),inn=o.x-sg*.5,out=sg*2.65,cx=(inn+out)/2,w=Math.abs(out-inn);
     const wx=sg*2.62;wq(wx-sg*.01,1.25,o.z+.35,1.0,.7,'#2b343e');wq(wx-sg*.012,1.25,o.z+.68,1.0,.04,'#c9c2b5');
@@ -1310,11 +1352,12 @@ function drawObs(o,part){
     box(x,0,o.z-.15,.95,.08,.28,'#3e352e');box(x+.1,0,o.z+.5,.9,.14,.26,'#4a3f36');
     for(const r of[-.28,.28])for(let i=0;i<8;i++){const t=i/7,zz=o.z+t*o.d,y=t*t*.8;box(x+r+(r>0?t*.08:-t*.08),y,zz,.08,.1,o.d/7+.03,'#a9aeb3')}
   }else if(o.t==='ramp'){
-    const x0=o.x-.45,x1=o.x+.45,z1=o.z+o.d;
-    if(x1<0){ctx.fillStyle='#5a6470';const a=P(x1,0,o.z),b=P(x1,o.h,z1),c=P(x1,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.fill()}
-    if(x0>0){ctx.fillStyle='#5a6470';const a=P(x0,0,o.z),b=P(x0,o.h,z1),c=P(x0,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.fill()}
-    quad(P(x0,0,o.z),P(x1,0,o.z),P(x1,o.h,z1),P(x0,o.h,z1),'#7f8790');
-    for(let k=1;k<6;k++){const f=k/6,f2=f+.05;quad(P(x0+.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f2,o.z+o.d*f2),P(x0+.05,o.h*f2,o.z+o.d*f2),'#c9a227')}
+    const x0=o.x-.45,x1=o.x+.45,z1=o.z+o.d,za=Math.max(o.z,CL),ya=o.h*(za-o.z)/o.d,zc=Math.max(0,o.z+2),ex=camX-CV*zc*zc; // Seitendreiecke nach Kamera-Lage (nicht Bildmitte)
+    if(z1<=CL)return;
+    if(ex>x1){ctx.fillStyle='#5a6470';const a=P(x1,0,za),b=P(x1,ya,za),c=P(x1,o.h,z1),d=P(x1,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.lineTo(...d);ctx.fill()}
+    if(ex<x0){ctx.fillStyle='#5a6470';const a=P(x0,0,za),b=P(x0,ya,za),c=P(x0,o.h,z1),d=P(x0,0,z1);ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.lineTo(...c);ctx.lineTo(...d);ctx.fill()}
+    quad(P(x0,ya,za),P(x1,ya,za),P(x1,o.h,z1),P(x0,o.h,z1),'#7f8790');
+    for(let k=1;k<6;k++){const f=k/6,f2=f+.05;if(o.z+o.d*f>=CL)quad(P(x0+.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f,o.z+o.d*f),P(x1-.05,o.h*f2,o.z+o.d*f2),P(x0+.05,o.h*f2,o.z+o.d*f2),'#c9a227')}
   }else if(o.t==='low'){
     box(o.x-.38,0,o.z,.1,o.h,o.d,'#555');box(o.x+.38,0,o.z,.1,o.h,o.d,'#555');
     box(o.x,o.h-.25,o.z,.9,.22,o.d,'#e4002b');box(o.x,o.h-.25,o.z-.01,.25,.22,.01,'#fff');
@@ -1324,7 +1367,7 @@ function drawObs(o,part){
     for(const k of[-.28,0,.28])box(o.x+k,1.0,o.z-.01,.12,.5,.01,'#1d2a38');
   }
 }
-function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(z+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
+function blob(x,y,z,r,col){const c=P(x,y,z),s=D/(Math.max(z,CL)+D);ctx.fillStyle=col;ctx.beginPath();ctx.arc(c[0],c[1],r*U*s,0,6.283);ctx.fill()}
 // ===== Gasse & Labyrinth: Lichterketten, Wäscheleinen, Schein (nur Optik, keine Hitbox) =====
 const BULB=['#ffd27a','#ffb35c','#fff0b8','#ff9f6b'],LAUN=['#e9e4d6','#c0392b','#2f6fa3','#e8c547','#f2f2f2','#5f9b64'];
 function drawStrung(o){
