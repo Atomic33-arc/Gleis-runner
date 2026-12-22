@@ -466,8 +466,12 @@ const TOUCH=matchMedia('(pointer:coarse)').matches; // nur für die Start-Auflö
 let QS=GLM?(TOUCH?1.75:2):(TOUCH?1:1.25),CH=3,W,H,U,cx,hy,gy,dpr;
 const KEEP_FADE=2,KEEP_MARGIN=.8,KEEP_HW=1.1; // Freiraum um die Kamera: Ausblenden auf den letzten KEEP_FADE m vor der Schnittkante, Abstand zur Kamera (m)
 const CAM_LIFT=.5; // Kamera so viel höher (m); Spieler bleibt an derselben Bildstelle, der Horizont wandert nach oben
+const PHONE_CH=4.2,PHONE_HORIZON=.4; // Handy hochkant: Kamerahöhe (m) und Lage des Horizonts (Anteil der Bildhöhe)
 const D=4.6,FAR_N=80,FAR_HQ=125;let FAR=FAR_N; // Sichtweite in m (Grafik+: weiter, Spielablauf bleibt gleich)
-function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;hy=H*0.26;gy=H*0.93;hy-=CAM_LIFT*U;CH=(gy-hy)/U}
+function resize(){dpr=Math.min(devicePixelRatio||1,GLM?2:1.25,QS);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);U=Math.min(W*0.165,H*0.2);cx=W/2;
+  if(TOUCH&&H>W){hy=H*PHONE_HORIZON;gy=Math.min(H*.8,hy+PHONE_CH*U)} // Handy hochkant: tiefe Third-Person-Kamera
+  else{hy=H*0.26;gy=H*0.93;hy-=CAM_LIFT*U}
+  CH=(gy-hy)/U}
 // Größe nie mitten im Bild ändern (leert die Leinwand = schwarzes Blinken), sondern erst vor dem nächsten Zeichnen
 let needResize=false;const ro=new ResizeObserver(()=>{needResize=true});ro.observe(cv);resize();
 
@@ -948,16 +952,16 @@ function drawScene(){
   const po=st?st.dist%1.6:0;
   for(const s of[-1,1]){
     strip(s*1.75,s*2.7,.25,'#8f8b84');sstrip(s*1.75,0,.25,'#5f5c57');strip(s*1.8,s*1.9,.252,'#c9a63a');
-    for(let z=-po-1;z<FAR;z+=1.6){quad(P(s*1.9,.253,z),P(s*2.7,.253,z),P(s*2.7,.253,z+.04),P(s*1.9,.253,z+.04),'#7b7770')}
+    for(let z=-po-2.6;z<FAR;z+=1.6){quad(P(s*1.9,.253,z),P(s*2.7,.253,z),P(s*2.7,.253,z+.04),P(s*1.9,.253,z+.04),'#7b7770')}
     ctx.globalAlpha=1;
   }
   strip(-1.75,1.75,0,'#5e554c');
   const off=st?st.dist%1.3:0;
-  for(let z=-off-1;z<FAR;z+=1.3){for(const l of[-1,0,1])quad(P(l-.42,0,z),P(l+.42,0,z),P(l+.42,0,z+.28),P(l-.42,0,z+.28),'#3e352e')}
+  for(let z=-off-3.6;z<FAR;z+=1.3){for(const l of[-1,0,1])quad(P(l-.42,0,z),P(l+.42,0,z),P(l+.42,0,z+.28),P(l-.42,0,z+.28),'#3e352e')}
   if(HQ&&!LOD&&st){gravel(off);litter()}
   if(FX&&st)puddles();
   ctx.globalAlpha=1;ctx.strokeStyle='#c9ced4';
-  ctx.lineWidth=Math.max(1.5,U*.025);ctx.lineJoin='round';for(const l of[-1,0,1])for(const r of[-.28,.28]){ctx.beginPath();for(let i=2;i<ZS.length;i++){const a=P(l+r,0,ZS[i]);i===2?ctx.moveTo(a[0],a[1]):ctx.lineTo(a[0],a[1])}ctx.stroke()}
+  ctx.lineWidth=Math.max(1.5,U*.025);ctx.lineJoin='round';for(const l of[-1,0,1])for(const r of[-.28,.28]){ctx.beginPath();for(let i=0;i<ZS.length;i++){const a=P(l+r,0,ZS[i]);i===0?ctx.moveTo(a[0],a[1]):ctx.lineTo(a[0],a[1])}ctx.stroke()}
   roofSea();farCity();if(HQ)haze();
   if(!st)return;
   if(HQ&&LOD<2&&!PCP)hqShadows(); // PC Plus: echte Schatten statt aufgemalter
@@ -1074,7 +1078,7 @@ function poly(a){ctx.moveTo(a[0][0],a[0][1]);for(let i=1;i<a.length;i++)ctx.line
 if(PCP)poly=poly_PC;
 // Schotter zwischen den Schwellen: pro Schwelle fest gestreut (hsh), alles in einem Zeichenaufruf
 function gravel(off){const b0=Math.round((st.dist-off)/1.3);ctx.globalAlpha=1;ctx.fillStyle='#71675b';ctx.beginPath();
-  for(let i=0;i<GRAVEL_TIES;i++){const z=i*1.3-off-.35;for(let l=-1;l<=1;l++)for(let j=0;j<3;j++){const r=hsh((b0+i)*31+l*7+j*3),x=l+(r-.5)*.72,zz=z+(hsh((b0+i)*17+j+l*5)-.5)*.6,w=.04+r*.04;
+  for(let i=-2;i<GRAVEL_TIES;i++){const z=i*1.3-off-.35;for(let l=-1;l<=1;l++)for(let j=0;j<3;j++){const r=hsh((b0+i)*31+l*7+j*3),x=l+(r-.5)*.72,zz=z+(hsh((b0+i)*17+j+l*5)-.5)*.6,w=.04+r*.04;
     poly([P(x-w,0,zz),P(x+w,0,zz),P(x+w,0,zz+w),P(x-w,0,zz+w)])}}ctx.fill()}
 // Schatten: Häuser rechts werfen ein Band auf den Gehweg, Hindernisse einen schrägen Schatten auf den Boden. Ein Zeichenaufruf
 function hqShadows(){const far=SHADOW_DIST*DX;ctx.globalAlpha=1;
@@ -1112,7 +1116,7 @@ function puddles(){const step=11,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*ste
 // Müll und Laub am Gehweg und am Rand des Gleisbetts, fest verteilt je 2-m-Stück, nach Farbe gebündelt
 const LITC=['#b5651d','#c98b2b','#8a5a2b','#d8d3c4','#9c3b2e'];
 function litter(){const step=2,dd=st.dist,b0=Math.floor(dd/step),off=dd-b0*step,n=Math.ceil(LITTER_DIST*DX/step);BT={};
-  for(let i=0;i<n;i++){const id=b0+i,z0=i*step-off;for(let j=0;j<3;j++){const h=hsh(id*13.7+j*3.1);if(h>.55)continue;
+  for(let i=-1;i<n;i++){const id=b0+i,z0=i*step-off;for(let j=0;j<3;j++){const h=hsh(id*13.7+j*3.1);if(h>.55)continue;
     const s=hsh(id*7.3+j)<.5?-1:1,side=hsh(id*3.9+j*5)<.6,x=s*(side?1.97+hsh(id*5.1+j)*.55:1.45+hsh(id*2.3+j)*.24),y=side?.254:.004,z=z0+hsh(id*9.1+j*7)*step,w=.07+h*.1;
     if(z<CL)continue;bq(LITC[(h*97|0)%LITC.length],P(x-w,y,z),P(x,y,z-w*.7),P(x+w,y,z),P(x,y,z+w*.7))}}
   bflush(false)}
